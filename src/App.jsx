@@ -76,7 +76,6 @@ function TallerLogo({ className = 'w-16 h-8', dark = false }) {
       className={className}
       aria-label="Logo Taller Málaga"
     >
-      {/* Silueta superior del techo y capó */}
       <path
         d="M6 26C14 31 20 35 28 34C48 31 78 16 112 11C136 7.5 152 11 168 20C180 26.5 189 31 202 32C222 33.5 238 38 254 46"
         stroke={color}
@@ -84,7 +83,6 @@ function TallerLogo({ className = 'w-16 h-8', dark = false }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Línea inferior aerodinámica */}
       <path
         d="M4 33C16 40 24 44 36 42C68 38 118 39 172 40C202 40.5 224 42 246 49"
         stroke={color}
@@ -92,7 +90,6 @@ function TallerLogo({ className = 'w-16 h-8', dark = false }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Ventanilla / cabina interior */}
       <path
         d="M78 27C94 18 116 14 138 16C150 17 160 22 170 29C144 29 108 30 78 27Z"
         stroke={color}
@@ -100,7 +97,6 @@ function TallerLogo({ className = 'w-16 h-8', dark = false }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Faro / detalle frontal */}
       <ellipse
         cx="244"
         cy="47"
@@ -172,6 +168,7 @@ export default function App() {
   const [scanInput, setScanInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(null);
 
+  const [editingVehicleId, setEditingVehicleId] = useState(null);
   const [newVehicle, setNewVehicle] = useState({ modelo: '', patente: '', cliente: '' });
   const [editingLogId, setEditingLogId] = useState(null);
   const [logForm, setLogForm] = useState({
@@ -242,13 +239,42 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    fetchVehiclesFromSupabase();
+  }, []);
+
+  const activeVehicle = useMemo(
+    () => vehicles.find((v) => v.id === activeVehicleId) || vehicles[0] || null,
+    [vehicles, activeVehicleId]
+  );
+
+  const filteredVehicles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return vehicles;
+    return vehicles.filter(
+      (v) =>
+        v.patente.toLowerCase().includes(q) ||
+        v.modelo.toLowerCase().includes(q) ||
+        v.cliente.toLowerCase().includes(q) ||
+        v.id.toLowerCase().includes(q)
+    );
+  }, [vehicles, searchQuery]);
+
+  const getVehicleUrl = (vehicleId) => {
+    return `${window.location.origin}/?v=${encodeURIComponent(vehicleId)}`;
+  };
+
+  const getQrImageUrl = (vehicleId, size = 320) => {
+    const data = encodeURIComponent(getVehicleUrl(vehicleId));
+    return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=8&data=${data}`;
+  };
+
   const handleDownloadLabelJpg = async () => {
     if (!activeVehicle) return;
 
     showToast('Generando tarjeta JPG...');
 
     try {
-      // Descargar la imagen del QR como Blob para evitar bloqueos de seguridad (CORS) en el canvas
       const qrResponse = await fetch(getQrImageUrl(activeVehicle.id, 400));
       if (!qrResponse.ok) throw new Error('No se pudo obtener el código QR');
       const qrBlob = await qrResponse.blob();
@@ -347,36 +373,6 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
-    fetchVehiclesFromSupabase();
-  }, []);
-
-  const activeVehicle = useMemo(
-    () => vehicles.find((v) => v.id === activeVehicleId) || vehicles[0] || null,
-    [vehicles, activeVehicleId]
-  );
-
-  const filteredVehicles = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return vehicles;
-    return vehicles.filter(
-      (v) =>
-        v.patente.toLowerCase().includes(q) ||
-        v.modelo.toLowerCase().includes(q) ||
-        v.cliente.toLowerCase().includes(q) ||
-        v.id.toLowerCase().includes(q)
-    );
-  }, [vehicles, searchQuery]);
-
-  const getVehicleUrl = (vehicleId) => {
-    return `${window.location.origin}/?v=${encodeURIComponent(vehicleId)}`;
-  };
-
-  const getQrImageUrl = (vehicleId, size = 320) => {
-    const data = encodeURIComponent(getVehicleUrl(vehicleId));
-    return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=8&data=${data}`;
-  };
-
   const handleLogin = async (e) => {
     if (e) e.preventDefault();
     setLoginError('');
@@ -432,26 +428,77 @@ export default function App() {
     showToast('Sesión cerrada');
   };
 
+  const openNewVehicleModal = () => {
+    setEditingVehicleId(null);
+    setNewVehicle({ modelo: '', patente: '', cliente: '' });
+    setShowAddVehicleModal(true);
+  };
+
+  const openEditVehicleModal = (vehicle) => {
+    setEditingVehicleId(vehicle.id);
+    setNewVehicle({
+      modelo: vehicle.modelo,
+      patente: vehicle.patente,
+      cliente: vehicle.cliente
+    });
+    setShowAddVehicleModal(true);
+  };
+
   const handleAddVehicle = async (e) => {
     e.preventDefault();
     if (!newVehicle.modelo.trim() || !newVehicle.patente.trim()) return;
 
-    const newId = generateCode();
     const payload = {
-      id: newId,
       modelo: newVehicle.modelo.trim(),
       patente: newVehicle.patente.trim().toUpperCase(),
       cliente_nombre: newVehicle.cliente.trim() || 'Cliente Particular'
     };
 
     try {
+      if (editingVehicleId) {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${editingVehicleId}`,
+          {
+            method: 'PATCH',
+            headers: supabaseHeaders(authToken),
+            body: JSON.stringify(payload)
+          }
+        );
+        if (!res.ok) {
+          const errText = await res.text();
+          alert(`Error al actualizar vehículo (${res.status}):\n\n${errText}`);
+          return;
+        }
+
+        setVehicles((prev) =>
+          prev.map((v) =>
+            v.id === editingVehicleId
+              ? {
+                  ...v,
+                  modelo: payload.modelo,
+                  patente: payload.patente,
+                  cliente: payload.cliente_nombre
+                }
+              : v
+          )
+        );
+        setEditingVehicleId(null);
+        setNewVehicle({ modelo: '', patente: '', cliente: '' });
+        setShowAddVehicleModal(false);
+        showToast(`Vehículo ${payload.patente} actualizado`);
+        return;
+      }
+
+      const newId = generateCode();
+      const createPayload = { id: newId, ...payload };
+
       const res = await fetch(`${SUPABASE_URL}/rest/v1/vehicles`, {
         method: 'POST',
         headers: {
           ...supabaseHeaders(authToken),
           Prefer: 'return=representation'
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(createPayload)
       });
       if (!res.ok) {
         const errText = await res.text();
@@ -460,10 +507,10 @@ export default function App() {
       }
 
       const vehicleObj = {
-        id: payload.id,
-        modelo: payload.modelo,
-        patente: payload.patente,
-        cliente: payload.cliente_nombre,
+        id: createPayload.id,
+        modelo: createPayload.modelo,
+        patente: createPayload.patente,
+        cliente: createPayload.cliente_nombre,
         logs: []
       };
 
@@ -845,7 +892,7 @@ export default function App() {
                   Escanear / Buscar QR
                 </button>
                 <button
-                  onClick={() => setShowAddVehicleModal(true)}
+                  onClick={openNewVehicleModal}
                   className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -949,6 +996,13 @@ export default function App() {
                     >
                       <Plus className="w-4 h-4" />
                       Agregar Servicio
+                    </button>
+                    <button
+                      onClick={() => openEditVehicleModal(activeVehicle)}
+                      title="Editar datos del vehículo"
+                      className="p-3 rounded-xl bg-slate-800 hover:bg-amber-500 text-slate-300 hover:text-slate-900 transition cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() =>
@@ -1172,9 +1226,15 @@ export default function App() {
             <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
               <h3 className="font-black flex items-center gap-2">
                 <Car className="w-5 h-5 text-amber-400" />
-                Nuevo Vehículo
+                {editingVehicleId ? 'Editar Vehículo' : 'Nuevo Vehículo'}
               </h3>
-              <button onClick={() => setShowAddVehicleModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <button
+                onClick={() => {
+                  setShowAddVehicleModal(false);
+                  setEditingVehicleId(null);
+                }}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1215,7 +1275,7 @@ export default function App() {
                 type="submit"
                 className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black cursor-pointer"
               >
-                Guardar Vehículo
+                {editingVehicleId ? 'Guardar Cambios' : 'Guardar Vehículo'}
               </button>
             </form>
           </div>
