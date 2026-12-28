@@ -1,0 +1,1272 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+Wrench,
+QrCode,
+ShieldCheck,
+Car,
+Plus,
+Trash2,
+Edit3,
+Printer,
+Copy,
+Check,
+LogOut,
+Lock,
+Eye,
+Calendar,
+Gauge,
+AlertCircle,
+Search,
+X,
+User,
+Download,
+RefreshCw,
+ScanLine,
+MapPin,
+MessageCircle,
+Phone,
+Clock
+} from 'lucide-react';
+
+// --- Supabase Configuration (Producción) ---
+const SUPABASE_URL = 'https://oonvusxwyjxmegtscvxa.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_efo0Y7fqti1JyinwvdSzxA_pzgYOY1W';
+
+const supabaseHeaders = (token = null) => {
+const headers = {
+apikey: SUPABASE_KEY,
+'Content-Type': 'application/json'
+};
+if (token) {
+headers['Authorization'] = Bearer ${token};
+}
+return headers;
+};
+
+// --- Helpers ---
+const generateCode = () => {
+const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+let code = 'tm-';
+for (let i = 0; i < 5; i++) {
+code += chars.charAt(Math.floor(Math.random() * chars.length));
+}
+return code;
+};
+
+const formatDate = (dateStr) => {
+if (!dateStr) return '-';
+const parts = dateStr.split('-');
+if (parts.length !== 3) return dateStr;
+return ${parts[2]}/${parts[1]}/${parts[0]};
+};
+
+const formatKm = (num) => {
+const n = Number(num) || 0;
+return n.toLocaleString('es-AR') + ' km';
+};
+
+// --- Custom SVG Logo for Taller Málaga ---
+function TallerLogo({ className = 'w-10 h-10', dark = false }) {
+const color = dark ? '#0f172a' : '#f59e0b';
+return (
+
+<rect width="64" height="64" rx="14" fill={dark ? '#f1f5f9' : '#0f172a'} />
+
+
+<circle cx="20" cy="48" r="4.5" fill={dark ? '#0f172a' : '#ffffff'} stroke={color} strokeWidth="2.5" />
+<circle cx="44" cy="48" r="4.5" fill={dark ? '#0f172a' : '#ffffff'} stroke={color} strokeWidth="2.5" />
+<circle cx="19" cy="42.5" r="1.8" fill={dark ? '#f8fafc' : '#0f172a'} />
+<circle cx="45" cy="42.5" r="1.8" fill={dark ? '#f8fafc' : '#0f172a'} />
+
+);
+}
+
+export default function App() {
+const [vehicles, setVehicles] = useState([]);
+const [loadingData, setLoadingData] = useState(true);
+const [authToken, setAuthToken] = useState(() => {
+try {
+return localStorage.getItem('tm_supabase_token') || null;
+} catch {
+return null;
+}
+});
+
+const [mode, setMode] = useState('client');
+const [activeVehicleId, setActiveVehicleId] = useState('');
+
+const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(() => {
+try {
+return Boolean(localStorage.getItem('tm_supabase_token'));
+} catch {
+return false;
+}
+});
+const [loginEmail, setLoginEmail] = useState('');
+const [loginPassword, setLoginPassword] = useState('');
+const [loginError, setLoginError] = useState('');
+const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+const [searchQuery, setSearchQuery] = useState('');
+const [toast, setToast] = useState(null);
+const [copiedLink, setCopiedLink] = useState(false);
+
+const [showAddVehicleModal, setShowAddVehicleModal] = useState(false);
+const [showLogForm, setShowLogForm] = useState(false);
+const [showQRModal, setShowQRModal] = useState(false);
+const [showScanModal, setShowScanModal] = useState(false);
+const [scanInput, setScanInput] = useState('');
+const [confirmDelete, setConfirmDelete] = useState(null);
+
+const [newVehicle, setNewVehicle] = useState({ modelo: '', patente: '', cliente: '' });
+const [editingLogId, setEditingLogId] = useState(null);
+const [logForm, setLogForm] = useState({
+fecha: new Date().toISOString().split('T')[0],
+kilometraje: '',
+servicio: '',
+notas: ''
+});
+
+const showToast = (msg) => {
+setToast(msg);
+setTimeout(() => {
+setToast((prev) => (prev === msg ? null : prev));
+}, 3200);
+};
+
+const fetchVehiclesFromSupabase = async () => {
+setLoadingData(true);
+try {
+const [vRes, lRes] = await Promise.all([
+fetch(${SUPABASE_URL}/rest/v1/vehicles?select=*&order=created_at.desc, {
+headers: supabaseHeaders()
+}),
+fetch(${SUPABASE_URL}/rest/v1/maintenance_logs?select=*&order=fecha.desc, {
+headers: supabaseHeaders()
+})
+]);
+
+  if (!vRes.ok || !lRes.ok) throw new Error('Error al consultar Supabase');
+  const vData = await vRes.json();
+  const lData = await lRes.json();
+
+  const combined = vData.map((v) => ({
+    id: v.id,
+    patente: v.patente,
+    modelo: v.modelo,
+    cliente: v.cliente_nombre || 'Cliente Particular',
+    logs: lData
+      .filter((l) => l.vehicle_id === v.id)
+      .map((l) => ({
+        id: l.id,
+        fecha: l.fecha,
+        kilometraje: l.kilometraje,
+        servicio: l.servicio,
+        notas: l.notas_publicas || ''
+      }))
+  }));
+
+  setVehicles(combined);
+
+  const params = new URLSearchParams(window.location.search);
+  const vParam = params.get('v');
+  if (vParam) {
+    const found = combined.find((v) => v.id.toLowerCase() === vParam.toLowerCase());
+    if (found) {
+      setActiveVehicleId(found.id);
+      setMode('client');
+      return;
+    }
+  }
+  if (combined.length > 0 && !combined.some((v) => v.id === activeVehicleId)) {
+    setActiveVehicleId(combined[0].id);
+  }
+} catch {
+  showToast('No se pudieron cargar los datos de Supabase.');
+} finally {
+  setLoadingData(false);
+}
+
+
+};
+
+useEffect(() => {
+fetchVehiclesFromSupabase();
+}, []);
+
+const activeVehicle = useMemo(
+() => vehicles.find((v) => v.id === activeVehicleId) || vehicles[0] || null,
+[vehicles, activeVehicleId]
+);
+
+const filteredVehicles = useMemo(() => {
+const q = searchQuery.trim().toLowerCase();
+if (!q) return vehicles;
+return vehicles.filter(
+(v) =>
+v.patente.toLowerCase().includes(q) ||
+v.modelo.toLowerCase().includes(q) ||
+v.cliente.toLowerCase().includes(q) ||
+v.id.toLowerCase().includes(q)
+);
+}, [vehicles, searchQuery]);
+
+const getVehicleUrl = (vehicleId) => {
+return ${window.location.origin}/?v=${encodeURIComponent(vehicleId)};
+};
+
+const getQrImageUrl = (vehicleId, size = 320) => {
+const data = encodeURIComponent(getVehicleUrl(vehicleId));
+return https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=8&data=${data};
+};
+
+const handleLogin = async (e) => {
+if (e) e.preventDefault();
+setLoginError('');
+setIsLoggingIn(true);
+try {
+const res = await fetch(${SUPABASE_URL}/auth/v1/token?grant_type=password, {
+method: 'POST',
+headers: supabaseHeaders(),
+body: JSON.stringify({
+email: loginEmail.trim(),
+password: loginPassword
+})
+});
+const data = await res.json();
+if (!res.ok || !data.access_token) {
+setLoginError('Correo o contraseña incorrectos.');
+return;
+}
+setAuthToken(data.access_token);
+setIsAdminLoggedIn(true);
+try {
+localStorage.setItem('tm_supabase_token', data.access_token);
+} catch {
+// ignore
+}
+setMode('admin');
+showToast('Sesión iniciada como Administrador');
+} catch {
+setLoginError('Error de conexión con Supabase.');
+} finally {
+setIsLoggingIn(false);
+}
+};
+
+const handleLogout = () => {
+setAuthToken(null);
+setIsAdminLoggedIn(false);
+try {
+localStorage.removeItem('tm_supabase_token');
+} catch {
+// ignore
+}
+setMode('client');
+showToast('Sesión cerrada');
+};
+
+const handleAddVehicle = async (e) => {
+e.preventDefault();
+if (!newVehicle.modelo.trim() || !newVehicle.patente.trim()) return;
+
+const newId = generateCode();
+const payload = {
+  id: newId,
+  modelo: newVehicle.modelo.trim(),
+  patente: newVehicle.patente.trim().toUpperCase(),
+  cliente_nombre: newVehicle.cliente.trim() || 'Cliente Particular'
+};
+
+try {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/vehicles`, {
+    method: 'POST',
+    headers: {
+      ...supabaseHeaders(authToken),
+      Prefer: 'return=representation'
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    alert(`Error de Supabase (${res.status}):\n\n${errText}`);
+    return;
+  }
+
+  const vehicleObj = {
+    id: payload.id,
+    modelo: payload.modelo,
+    patente: payload.patente,
+    cliente: payload.cliente_nombre,
+    logs: []
+  };
+
+  setVehicles((prev) => [vehicleObj, ...prev]);
+  setActiveVehicleId(newId);
+  setNewVehicle({ modelo: '', patente: '', cliente: '' });
+  setShowAddVehicleModal(false);
+  showToast(`Vehículo ${vehicleObj.patente} creado en la nube`);
+} catch (err) {
+  alert(`Error de conexión:\n\n${err?.message || err}`);
+}
+
+
+};
+
+const openNewLogForm = () => {
+setEditingLogId(null);
+setLogForm({
+fecha: new Date().toISOString().split('T')[0],
+kilometraje: '',
+servicio: '',
+notas: ''
+});
+setShowLogForm(true);
+};
+
+const openEditLogForm = (log) => {
+setEditingLogId(log.id);
+setLogForm({
+fecha: log.fecha,
+kilometraje: String(log.kilometraje || ''),
+servicio: log.servicio,
+notas: log.notas || ''
+});
+setShowLogForm(true);
+};
+
+const handleSaveLog = async (e) => {
+e.preventDefault();
+if (!activeVehicle || !logForm.servicio.trim() || !logForm.fecha) return;
+
+const kmNum = parseInt(logForm.kilometraje, 10) || 0;
+
+try {
+  if (editingLogId) {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/maintenance_logs?id=eq.${editingLogId}`,
+      {
+        method: 'PATCH',
+        headers: supabaseHeaders(authToken),
+        body: JSON.stringify({
+          fecha: logForm.fecha,
+          kilometraje: kmNum,
+          servicio: logForm.servicio.trim(),
+          notas_publicas: logForm.notas.trim()
+        })
+      }
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      alert(`Error al actualizar servicio (${res.status}):\n\n${errText}`);
+      return;
+    }
+
+    setVehicles((prev) =>
+      prev.map((v) =>
+        v.id !== activeVehicle.id
+          ? v
+          : {
+              ...v,
+              logs: v.logs
+                .map((l) =>
+                  l.id === editingLogId
+                    ? {
+                        ...l,
+                        fecha: logForm.fecha,
+                        kilometraje: kmNum,
+                        servicio: logForm.servicio.trim(),
+                        notas: logForm.notas.trim()
+                      }
+                    : l
+                )
+                .sort((a, b) => (a.fecha < b.fecha ? 1 : -1))
+            }
+      )
+    );
+    showToast('Mantenimiento actualizado');
+  } else {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/maintenance_logs`, {
+      method: 'POST',
+      headers: {
+        ...supabaseHeaders(authToken),
+        Prefer: 'return=representation'
+      },
+      body: JSON.stringify({
+        vehicle_id: activeVehicle.id,
+        fecha: logForm.fecha,
+        kilometraje: kmNum,
+        servicio: logForm.servicio.trim(),
+        notas_publicas: logForm.notas.trim()
+      })
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      alert(`Error al guardar servicio (${res.status}):\n\n${errText}`);
+      return;
+    }
+    const inserted = await res.json();
+    const saved = inserted[0];
+
+    const newLog = {
+      id: saved.id,
+      fecha: saved.fecha,
+      kilometraje: saved.kilometraje,
+      servicio: saved.servicio,
+      notas: saved.notas_publicas || ''
+    };
+
+    setVehicles((prev) =>
+      prev.map((v) =>
+        v.id !== activeVehicle.id
+          ? v
+          : {
+              ...v,
+              logs: [newLog, ...v.logs].sort((a, b) =>
+                a.fecha < b.fecha ? 1 : -1
+              )
+            }
+      )
+    );
+    showToast('Nuevo mantenimiento guardado en la nube');
+  }
+
+  setShowLogForm(false);
+  setEditingLogId(null);
+} catch (err) {
+  alert(`Error de conexión:\n\n${err?.message || err}`);
+}
+
+
+};
+
+const executeDelete = async () => {
+if (!confirmDelete) return;
+try {
+if (confirmDelete.type === 'vehicle') {
+const res = await fetch(
+${SUPABASE_URL}/rest/v1/vehicles?id=eq.${confirmDelete.id},
+{
+method: 'DELETE',
+headers: supabaseHeaders(authToken)
+}
+);
+if (!res.ok) throw new Error('Error al eliminar vehículo');
+
+    const remaining = vehicles.filter((v) => v.id !== confirmDelete.id);
+    setVehicles(remaining);
+    if (activeVehicleId === confirmDelete.id && remaining.length > 0) {
+      setActiveVehicleId(remaining[0].id);
+    }
+    showToast('Vehículo eliminado');
+  } else if (confirmDelete.type === 'log' && activeVehicle) {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/maintenance_logs?id=eq.${confirmDelete.id}`,
+      {
+        method: 'DELETE',
+        headers: supabaseHeaders(authToken)
+      }
+    );
+    if (!res.ok) throw new Error('Error al eliminar registro');
+
+    setVehicles((prev) =>
+      prev.map((v) =>
+        v.id === activeVehicle.id
+          ? { ...v, logs: v.logs.filter((l) => l.id !== confirmDelete.id) }
+          : v
+      )
+    );
+    showToast('Registro de mantenimiento eliminado');
+  }
+} catch {
+  showToast('Error al eliminar. Verificá tu sesión.');
+} finally {
+  setConfirmDelete(null);
+}
+
+
+};
+
+const handleScanLookup = (e) => {
+e.preventDefault();
+const raw = scanInput.trim();
+if (!raw) return;
+
+let code = raw;
+try {
+  if (raw.includes('?v=')) {
+    const url = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+    code = url.searchParams.get('v') || raw;
+  }
+} catch {
+  // keep raw
+}
+
+const q = code.toLowerCase();
+const found = vehicles.find(
+  (v) => v.id.toLowerCase() === q || v.patente.toLowerCase() === q
+);
+
+if (found) {
+  setActiveVehicleId(found.id);
+  setShowScanModal(false);
+  setScanInput('');
+  openNewLogForm();
+  showToast(`Vehículo ${found.patente} encontrado`);
+} else {
+  showToast('No se encontró ningún vehículo con ese QR o patente');
+}
+
+
+};
+
+const handleCopyQrLink = async () => {
+if (!activeVehicle) return;
+try {
+await navigator.clipboard.writeText(getVehicleUrl(activeVehicle.id));
+setCopiedLink(true);
+showToast('Link copiado para pegar en NIIMBOT');
+setTimeout(() => setCopiedLink(false), 2500);
+} catch {
+showToast('No se pudo copiar el link');
+}
+};
+
+const handleDownloadLabelJpg = () => {
+if (!activeVehicle) return;
+
+const canvas = document.createElement('canvas');
+canvas.width = 1000;
+canvas.height = 600;
+const ctx = canvas.getContext('2d');
+
+ctx.fillStyle = '#ffffff';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+ctx.strokeStyle = '#0f172a';
+ctx.lineWidth = 10;
+ctx.strokeRect(20, 20, 960, 560);
+
+ctx.fillStyle = '#0f172a';
+ctx.font = '900 54px sans-serif';
+ctx.fillText('TALLER MÁLAGA', 60, 120);
+
+ctx.font = 'bold 26px sans-serif';
+ctx.fillStyle = '#334155';
+ctx.fillText('HISTORIAL DE MANTENIMIENTO', 60, 165);
+
+ctx.fillStyle = '#0f172a';
+ctx.fillRect(60, 195, 480, 6);
+
+ctx.font = '800 42px sans-serif';
+ctx.fillStyle = '#0f172a';
+ctx.fillText(activeVehicle.modelo.slice(0, 22), 60, 275);
+
+ctx.fillStyle = '#0f172a';
+ctx.fillRect(60, 315, 360, 90);
+ctx.fillStyle = '#ffffff';
+ctx.font = '900 56px monospace';
+ctx.fillText(activeVehicle.patente, 90, 378);
+
+ctx.fillStyle = '#334155';
+ctx.font = 'bold 26px sans-serif';
+ctx.fillText('Escaneá el QR para ver el historial', 60, 475);
+ctx.font = 'bold 24px monospace';
+ctx.fillText(`CÓDIGO: ${activeVehicle.id.toUpperCase()}`, 60, 520);
+
+const qrImg = new Image();
+qrImg.crossOrigin = 'anonymous';
+qrImg.onload = () => {
+  ctx.drawImage(qrImg, 580, 110, 360, 360);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+  const link = document.createElement('a');
+  link.download = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
+  link.href = dataUrl;
+  link.click();
+  showToast('Tarjeta JPG descargada en tu galería');
+};
+qrImg.onerror = () => {
+  showToast('No se pudo generar el JPG. Probá de nuevo.');
+};
+qrImg.src = getQrImageUrl(activeVehicle.id, 400);
+
+
+};
+
+if (mode === 'admin-login' && !isAdminLoggedIn) {
+return (
+
+
+
+
+
+
+Panel Administrador
+Taller Málaga - AutoTrack QR
+
+
+{loginError && (
+
+
+{loginError}
+
+)}
+
+        <div>
+          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+            Correo electrónico
+          </label>
+          <input
+            type="email"
+            placeholder="Tu correo de administrador"
+            value={loginEmail}
+            onChange={(e) => setLoginEmail(e.target.value)}
+            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+            Contraseña
+          </label>
+          <input
+            type="password"
+            placeholder="••••••••"
+            value={loginPassword}
+            onChange={(e) => setLoginPassword(e.target.value)}
+            className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            required
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={isLoggingIn}
+          className="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold py-3 rounded-lg transition cursor-pointer"
+        >
+          {isLoggingIn ? 'Verificando...' : 'Iniciar Sesión'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMode('client')}
+          className="w-full text-sm text-slate-500 hover:text-slate-800 py-2 font-semibold cursor-pointer"
+        >
+          ← Volver a la vista de cliente
+        </button>
+      </form>
+    </div>
+  </div>
+);
+
+
+}
+
+return (
+
+{toast && (
+
+
+{toast}
+
+)}
+
+  <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+    <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
+        <TallerLogo className="w-10 h-10 shrink-0" />
+        <div>
+          <h1 className="text-base sm:text-lg font-black tracking-tight leading-none">
+            TALLER MÁLAGA
+          </h1>
+          <p className="text-[11px] text-amber-400 font-bold tracking-wider uppercase mt-0.5">
+            AutoTrack QR
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          onClick={fetchVehiclesFromSupabase}
+          title="Actualizar datos"
+          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+        </button>
+
+        {mode === 'admin' && isAdminLoggedIn ? (
+          <>
+            <button
+              onClick={() => setMode('client')}
+              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Eye className="w-4 h-4" />
+              <span className="hidden sm:inline">Vista Cliente</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-3 py-2 rounded-lg bg-red-600/90 hover:bg-red-600 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Salir</span>
+            </button>
+          </>
+        ) : (
+          <button
+            onClick={() => (isAdminLoggedIn ? setMode('admin') : setMode('admin-login'))}
+            className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs sm:text-sm font-black flex items-center gap-1.5 cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Panel Admin</span>
+          </button>
+        )}
+      </div>
+    </div>
+  </header>
+
+  <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-6 space-y-6">
+    {mode === 'admin' && isAdminLoggedIn && (
+      <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowScanModal(true)}
+              className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-sm flex items-center gap-2 shadow-sm cursor-pointer"
+            >
+              <ScanLine className="w-4 h-4" />
+              Escanear / Buscar QR
+            </button>
+            <button
+              onClick={() => setShowAddVehicleModal(true)}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Nuevo Vehículo
+            </button>
+            {activeVehicle && (
+              <button
+                onClick={() => setShowQRModal(true)}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
+              >
+                <QrCode className="w-4 h-4" />
+                Etiqueta QR (NIIMBOT)
+              </button>
+            )}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Buscar patente o modelo..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+        </div>
+
+        {filteredVehicles.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {filteredVehicles.map((v) => {
+              const selected = activeVehicle && v.id === activeVehicle.id;
+              return (
+                <button
+                  key={v.id}
+                  onClick={() => setActiveVehicleId(v.id)}
+                  className={`shrink-0 px-3 py-2 rounded-xl border text-left transition cursor-pointer ${
+                    selected
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-amber-400'
+                  }`}
+                >
+                  <div className="font-black text-xs tracking-wide">{v.patente}</div>
+                  <div className={`text-[11px] truncate max-w-[140px] ${selected ? 'text-amber-400' : 'text-slate-500'}`}>
+                    {v.modelo}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    )}
+
+    {loadingData && vehicles.length === 0 ? (
+      <div className="bg-white rounded-2xl p-12 text-center border border-slate-200 shadow-sm">
+        <RefreshCw className="w-8 h-8 text-amber-500 animate-spin mx-auto mb-3" />
+        <p className="text-slate-600 font-semibold">Cargando historial desde la nube...</p>
+      </div>
+    ) : !activeVehicle ? (
+      <div className="bg-white rounded-2xl p-12 text-center border border-slate-200 shadow-sm">
+        <Car className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+        <h2 className="text-lg font-black text-slate-800">No hay vehículos cargados</h2>
+        <p className="text-slate-500 text-sm mt-1">
+          {mode === 'admin'
+            ? 'Tocá "Nuevo Vehículo" para cargar el primero.'
+            : 'Escaneá un código QR válido de Taller Málaga.'}
+        </p>
+      </div>
+    ) : (
+      <>
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div className="bg-slate-900 text-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
+                  {activeVehicle.modelo}
+                </h2>
+                <span className="inline-flex items-center px-3 py-1 rounded-lg bg-white text-slate-900 font-mono font-black text-lg sm:text-xl tracking-widest border-2 border-slate-300 shadow-sm">
+                  {activeVehicle.patente}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-300">
+                <span className="flex items-center gap-1.5">
+                  <User className="w-4 h-4 text-amber-400" />
+                  {activeVehicle.cliente}
+                </span>
+                <span className="flex items-center gap-1.5 font-mono text-xs bg-slate-800 px-2.5 py-0.5 rounded-full">
+                  <QrCode className="w-3.5 h-3.5 text-amber-400" />
+                  {activeVehicle.id}
+                </span>
+              </div>
+            </div>
+
+            {mode === 'admin' && isAdminLoggedIn && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={openNewLogForm}
+                  className="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-sm flex items-center gap-2 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Agregar Servicio
+                </button>
+                <button
+                  onClick={() =>
+                    setConfirmDelete({
+                      type: 'vehicle',
+                      id: activeVehicle.id,
+                      label: `${activeVehicle.modelo} (${activeVehicle.patente})`
+                    })
+                  }
+                  title="Eliminar vehículo"
+                  className="p-3 rounded-xl bg-slate-800 hover:bg-red-600 text-slate-300 hover:text-white transition cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 divide-x divide-slate-100 bg-slate-50 border-t border-slate-200">
+            <div className="p-4 text-center">
+              <div className="text-[11px] uppercase font-bold text-slate-500 tracking-wider">
+                Servicios registrados
+              </div>
+              <div className="text-xl font-black text-slate-900 mt-0.5">
+                {activeVehicle.logs.length}
+              </div>
+            </div>
+            <div className="p-4 text-center">
+              <div className="text-[11px] uppercase font-bold text-slate-500 tracking-wider">
+                Último kilometraje
+              </div>
+              <div className="text-xl font-black text-slate-900 mt-0.5">
+                {activeVehicle.logs[0] ? formatKm(activeVehicle.logs[0].kilometraje) : '-'}
+              </div>
+            </div>
+            <div className="p-4 text-center col-span-2 sm:col-span-1 border-t sm:border-t-0 border-slate-100">
+              <div className="text-[11px] uppercase font-bold text-slate-500 tracking-wider">
+                Última visita
+              </div>
+              <div className="text-xl font-black text-slate-900 mt-0.5">
+                {activeVehicle.logs[0] ? formatDate(activeVehicle.logs[0].fecha) : '-'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+              <Wrench className="w-5 h-5 text-amber-500" />
+              Historial de Mantenimiento
+            </h3>
+          </div>
+
+          {activeVehicle.logs.length === 0 ? (
+            <div className="bg-white rounded-2xl p-8 text-center border border-slate-200 text-slate-500">
+              Todavía no hay servicios registrados para este vehículo.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {activeVehicle.logs.map((log) => (
+                <div
+                  key={log.id}
+                  className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm hover:border-amber-300 transition"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+                          <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                          {formatDate(log.fecha)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                          <Gauge className="w-3.5 h-3.5" />
+                          {formatKm(log.kilometraje)}
+                        </span>
+                      </div>
+                      <h4 className="text-base sm:text-lg font-black text-slate-900">
+                        {log.servicio}
+                      </h4>
+                      {log.notas && (
+                        <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                          {log.notas}
+                        </p>
+                      )}
+                    </div>
+
+                    {mode === 'admin' && isAdminLoggedIn && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => openEditLogForm(log)}
+                          title="Editar registro"
+                          className="p-2 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            setConfirmDelete({
+                              type: 'log',
+                              id: log.id,
+                              label: `${log.servicio} (${formatDate(log.fecha)})`
+                            })
+                          }
+                          title="Eliminar registro"
+                          className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </>
+    )}
+  </main>
+
+  <footer className="py-8 text-center text-xs text-slate-500 border-t border-slate-200 bg-white mt-8">
+    <div className="max-w-5xl mx-auto px-4 space-y-4">
+      <div className="space-y-1">
+        <p className="text-sm font-black text-slate-900">Edgardo Javier Garcia</p>
+        <p className="text-xs text-slate-500">
+          ¿Necesitás un turno o consulta? Comunicate directo:
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
+        <a
+          href="https://wa.me/5493816166051?text=Hola%20Edgardo%2C%20te%20consulto%20por%20mi%20veh%C3%ADculo"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 transition shadow-sm"
+        >
+          <MessageCircle className="w-4 h-4" />
+          WhatsApp
+        </a>
+        <a
+          href="tel:+5493816166051"
+          className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center gap-2 transition shadow-sm"
+        >
+          <Phone className="w-4 h-4" />
+          381 616-6051
+        </a>
+        <a
+          href="https://www.google.com/maps/search/?api=1&query=Lomas+Sector+14+M10+C14,+Lomas+de+Tafi,+Tucuman"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-xs flex items-center gap-2 transition shadow-sm"
+        >
+          <MapPin className="w-4 h-4" />
+          Cómo llegar
+        </a>
+      </div>
+
+      <div className="space-y-1.5 text-xs text-slate-600 pt-1">
+        <p className="flex items-center justify-center gap-1.5">
+          <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <span>Horarios de atención: 17:00 a 21:30 hs</span>
+        </p>
+        <p className="flex items-center justify-center gap-1.5">
+          <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <span>Lomas Sector 14 M10 C14, Lomas de Tafí</span>
+        </p>
+      </div>
+
+      <div className="pt-3 border-t border-slate-100 space-y-1">
+        <p className="text-slate-600">
+          Registro digital gestionado exclusivamente por <span className="font-black text-slate-900">Taller Málaga</span>.
+        </p>
+        {activeVehicle && (
+          <p className="text-[11px] font-mono text-slate-400">
+            ID de ficha: {activeVehicle.id}
+          </p>
+        )}
+      </div>
+    </div>
+  </footer>
+
+  {showScanModal && (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+          <h3 className="font-black flex items-center gap-2">
+            <ScanLine className="w-5 h-5 text-amber-400" />
+            Escanear o Buscar Vehículo
+          </h3>
+          <button onClick={() => setShowScanModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <form onSubmit={handleScanLookup} className="p-5 space-y-4">
+          <p className="text-sm text-slate-600">
+            Ingresá el código del QR (ej: <span className="font-mono font-bold">tm-8f92a</span>), pegá el link escaneado o escribí la patente.
+          </p>
+          <input
+            type="text"
+            autoFocus
+            placeholder="Patente o código QR..."
+            value={scanInput}
+            onChange={(e) => setScanInput(e.target.value)}
+            className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+          />
+          <button
+            type="submit"
+            className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black cursor-pointer"
+          >
+            Abrir Historial
+          </button>
+        </form>
+      </div>
+    </div>
+  )}
+
+  {showAddVehicleModal && (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+          <h3 className="font-black flex items-center gap-2">
+            <Car className="w-5 h-5 text-amber-400" />
+            Nuevo Vehículo
+          </h3>
+          <button onClick={() => setShowAddVehicleModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <form onSubmit={handleAddVehicle} className="p-5 space-y-4">
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Modelo / Marca *</label>
+            <input
+              type="text"
+              required
+              placeholder="Ej: Toyota Hilux 2.8"
+              value={newVehicle.modelo}
+              onChange={(e) => setNewVehicle({ ...newVehicle, modelo: e.target.value })}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Patente *</label>
+            <input
+              type="text"
+              required
+              placeholder="Ej: AD 412 KM"
+              value={newVehicle.patente}
+              onChange={(e) => setNewVehicle({ ...newVehicle, patente: e.target.value.toUpperCase() })}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Cliente</label>
+            <input
+              type="text"
+              placeholder="Nombre del dueño"
+              value={newVehicle.cliente}
+              onChange={(e) => setNewVehicle({ ...newVehicle, cliente: e.target.value })}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black cursor-pointer"
+          >
+            Guardar Vehículo
+          </button>
+        </form>
+      </div>
+    </div>
+  )}
+
+  {showLogForm && activeVehicle && (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+          <h3 className="font-black">
+            {editingLogId ? 'Editar Servicio' : 'Nuevo Servicio'} — {activeVehicle.patente}
+          </h3>
+          <button onClick={() => setShowLogForm(false)} className="text-slate-400 hover:text-white cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <form onSubmit={handleSaveLog} className="p-5 space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Fecha *</label>
+              <input
+                type="date"
+                required
+                value={logForm.fecha}
+                onChange={(e) => setLogForm({ ...logForm, fecha: e.target.value })}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Kilometraje</label>
+              <input
+                type="number"
+                placeholder="Ej: 120000"
+                value={logForm.kilometraje}
+                onChange={(e) => setLogForm({ ...logForm, kilometraje: e.target.value })}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Servicio realizado *</label>
+            <input
+              type="text"
+              required
+              placeholder="Ej: Cambio de aceite y filtros"
+              value={logForm.servicio}
+              onChange={(e) => setLogForm({ ...logForm, servicio: e.target.value })}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Notas públicas para el cliente</label>
+            <textarea
+              rows={3}
+              placeholder="Detalles, marca de aceite, próximo servicio recomendado..."
+              value={logForm.notas}
+              onChange={(e) => setLogForm({ ...logForm, notas: e.target.value })}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black cursor-pointer"
+          >
+            {editingLogId ? 'Actualizar Registro' : 'Guardar en el Historial'}
+          </button>
+        </form>
+      </div>
+    </div>
+  )}
+
+  {showQRModal && activeVehicle && (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+          <h3 className="font-black flex items-center gap-2">
+            <QrCode className="w-5 h-5 text-amber-400" />
+            Etiqueta QR — NIIMBOT (50×30mm)
+          </h3>
+          <button onClick={() => setShowQRModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <div className="border-2 border-slate-900 rounded-lg p-3 flex items-center justify-between gap-3 bg-white">
+            <div className="min-w-0 space-y-1">
+              <div className="text-xs font-black tracking-tight text-slate-900">TALLER MÁLAGA</div>
+              <div className="text-[10px] font-bold text-slate-500 uppercase">Historial QR</div>
+              <div className="text-sm font-black text-slate-900 truncate">{activeVehicle.modelo}</div>
+              <div className="inline-block px-2 py-0.5 bg-slate-900 text-white font-mono font-black text-sm rounded">
+                {activeVehicle.patente}
+              </div>
+              <div className="text-[10px] font-mono text-slate-500">ID: {activeVehicle.id}</div>
+            </div>
+            <img
+              src={getQrImageUrl(activeVehicle.id, 180)}
+              alt={`QR ${activeVehicle.patente}`}
+              className="w-24 h-24 shrink-0 border border-slate-200 rounded"
+            />
+          </div>
+
+          <button
+            onClick={handleDownloadLabelJpg}
+            className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+          >
+            <Download className="w-5 h-5" />
+            Descargar Tarjeta en JPG
+          </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={handleCopyQrLink}
+              className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {copiedLink ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+              {copiedLink ? 'Copiado' : 'Copiar Link'}
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              Imprimir directo
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )}
+
+  {confirmDelete && (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+        <h3 className="text-lg font-black text-slate-900">¿Confirmar eliminación?</h3>
+        <p className="text-sm text-slate-600">
+          Se eliminará permanentemente: <span className="font-bold text-slate-900">{confirmDelete.label}</span>.
+        </p>
+        <div className="flex gap-2 justify-end">
+          <button
+            onClick={() => setConfirmDelete(null)}
+            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={executeDelete}
+            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm cursor-pointer"
+          >
+            Sí, eliminar
+          </button>
+        </div>
+      </div>
+    </div>
+  )}
+</div>
+
+
+);
+}
