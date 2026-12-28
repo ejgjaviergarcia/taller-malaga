@@ -285,43 +285,150 @@ export default function App() {
       canvas.height = 600;
       const ctx = canvas.getContext('2d');
 
+      // Fondo blanco puro para impresión térmica nítida
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      ctx.strokeStyle = '#0f172a';
+      // Marco exterior redondeado y limpio (negro puro)
+      ctx.strokeStyle = '#000000';
       ctx.lineWidth = 10;
-      ctx.strokeRect(20, 20, 960, 560);
+      ctx.beginPath();
+      ctx.roundRect(18, 18, canvas.width - 36, canvas.height - 36, 28);
+      ctx.stroke();
 
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 54px sans-serif';
-      ctx.fillText('TALLER MÁLAGA', 60, 120);
+      // --- Columna Izquierda: Esquinas de escáner [ ] y texto ---
+      const qrSize = 370;
+      const qrX = 56;
+      const qrY = 92;
 
-      ctx.font = 'bold 26px sans-serif';
-      ctx.fillStyle = '#334155';
-      ctx.fillText('HISTORIAL DE MANTENIMIENTO', 60, 165);
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 12;
+      ctx.lineCap = 'round';
+      const cLen = 46;
+      const pad = 12;
+      const x1 = qrX - pad;
+      const y1 = qrY - pad;
+      const x2 = qrX + qrSize + pad;
+      const y2 = qrY + qrSize + pad;
 
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(60, 195, 480, 6);
+      // Superior izquierda
+      ctx.beginPath();
+      ctx.moveTo(x1, y1 + cLen);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x1 + cLen, y1);
+      ctx.stroke();
+      // Superior derecha
+      ctx.beginPath();
+      ctx.moveTo(x2 - cLen, y1);
+      ctx.lineTo(x2, y1);
+      ctx.lineTo(x2, y1 + cLen);
+      ctx.stroke();
+      // Inferior izquierda
+      ctx.beginPath();
+      ctx.moveTo(x1, y2 - cLen);
+      ctx.lineTo(x1, y2);
+      ctx.lineTo(x1 + cLen, y2);
+      ctx.stroke();
+      // Inferior derecha
+      ctx.beginPath();
+      ctx.moveTo(x2 - cLen, y2);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2, y2 - cLen);
+      ctx.stroke();
 
-      ctx.font = '800 42px sans-serif';
-      ctx.fillStyle = '#0f172a';
-      ctx.fillText(activeVehicle.modelo.slice(0, 22), 60, 275);
+      // Texto debajo del QR
+      ctx.fillStyle = '#000000';
+      ctx.font = '900 32px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('ESCANEÁ EL QR', qrX + qrSize / 2, 536);
 
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(60, 315, 360, 90);
+      // --- Separador vertical sutil ---
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(476, 62);
+      ctx.lineTo(476, canvas.height - 62);
+      ctx.stroke();
+
+      // --- Columna Derecha: Identidad + Patente ---
+      const rx = 516;
+      const rWidth = canvas.width - rx - 52;
+      ctx.textAlign = 'left';
+
+      // Silueta deportiva simplificada de Taller Málaga
+      ctx.save();
+      ctx.translate(rx, 58);
+      ctx.scale(1.6, 1.35);
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(6, 26);
+      ctx.bezierCurveTo(14, 31, 20, 35, 28, 34);
+      ctx.bezierCurveTo(48, 31, 78, 16, 112, 11);
+      ctx.bezierCurveTo(136, 7.5, 152, 11, 168, 20);
+      ctx.bezierCurveTo(180, 26.5, 189, 31, 202, 32);
+      ctx.bezierCurveTo(222, 33.5, 238, 38, 254, 46);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(4, 33);
+      ctx.bezierCurveTo(16, 40, 24, 44, 36, 42);
+      ctx.bezierCurveTo(68, 38, 118, 39, 172, 40);
+      ctx.bezierCurveTo(202, 40.5, 224, 42, 246, 49);
+      ctx.stroke();
+      ctx.restore();
+
+      // Nombre del taller
+      ctx.fillStyle = '#000000';
+      ctx.font = '900 46px sans-serif';
+      ctx.fillText('TALLER MÁLAGA', rx, 198);
+
+      ctx.font = '800 24px sans-serif';
+      ctx.fillText('HISTORIAL DE MANTENIMIENTO', rx, 234);
+
+      // Recuadro estilo patente oficial (fondo blanco, borde negro grueso)
+      const pY = 266;
+      const pH = 128;
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 56px monospace';
-      ctx.fillText(activeVehicle.patente, 90, 378);
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.roundRect(rx, pY, rWidth, pH, 14);
+      ctx.fill();
+      ctx.stroke();
 
-      ctx.fillStyle = '#334155';
-      ctx.font = 'bold 26px sans-serif';
-      ctx.fillText('Escaneá el QR para ver el historial', 60, 475);
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText(`CÓDIGO: ${activeVehicle.id.toUpperCase()}`, 60, 520);
+      // Franja superior de la patente
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.roundRect(rx, pY, rWidth, 26, [12, 12, 0, 0]);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 17px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('DOMINIO', rx + rWidth / 2, pY + 14);
+
+      // Texto de la patente gigante
+      ctx.fillStyle = '#000000';
+      ctx.font = '900 72px monospace';
+      ctx.fillText(activeVehicle.patente, rx + rWidth / 2, pY + 78);
+
+      // Modelo y Código abajo
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#000000';
+      ctx.font = '900 36px sans-serif';
+      ctx.fillText(activeVehicle.modelo.slice(0, 19), rx, 466);
+
+      ctx.font = '800 28px monospace';
+      ctx.fillText(`ID: ${activeVehicle.id.toUpperCase()}`, rx, 522);
 
       const qrImg = new Image();
       qrImg.onload = () => {
-        ctx.drawImage(qrImg, 580, 110, 360, 360);
+        ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
         URL.revokeObjectURL(qrObjectUrl);
 
         canvas.toBlob(
