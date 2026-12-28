@@ -1469,21 +1469,55 @@ export default function App() {
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="border-2 border-slate-900 rounded-lg p-3 flex items-center justify-between gap-3 bg-white">
-                <div className="min-w-0 space-y-1">
-                  <div className="text-xs font-black tracking-tight text-slate-900">TALLER MÁLAGA</div>
-                  <div className="text-[10px] font-bold text-slate-500 uppercase">Historial QR</div>
-                  <div className="text-sm font-black text-slate-900 truncate">{activeVehicle.modelo}</div>
-                  <div className="inline-block px-2 py-0.5 bg-slate-900 text-white font-mono font-black text-sm rounded">
-                    {activeVehicle.patente}
+              {/* Vista previa fiel al nuevo diseño de la tarjeta JPG (50×30mm) */}
+              <div className="border-[3px] border-black rounded-xl p-3 flex items-center gap-3 bg-white">
+                {/* Columna Izquierda: QR con esquinas de escáner */}
+                <div className="flex flex-col items-center shrink-0">
+                  <div className="relative p-1.5">
+                    <span className="absolute top-0 left-0 w-3 h-3 border-t-[3px] border-l-[3px] border-black rounded-tl-sm" />
+                    <span className="absolute top-0 right-0 w-3 h-3 border-t-[3px] border-r-[3px] border-black rounded-tr-sm" />
+                    <span className="absolute bottom-0 left-0 w-3 h-3 border-b-[3px] border-l-[3px] border-black rounded-bl-sm" />
+                    <span className="absolute bottom-0 right-0 w-3 h-3 border-b-[3px] border-r-[3px] border-black rounded-br-sm" />
+                    <img
+                      src={getQrImageUrl(activeVehicle.id, 180)}
+                      alt={`QR ${activeVehicle.patente}`}
+                      className="w-24 h-24 block"
+                    />
                   </div>
-                  <div className="text-[10px] font-mono text-slate-500">ID: {activeVehicle.id}</div>
+                  <span className="text-[9px] font-black tracking-wide text-black mt-1">
+                    ESCANEÁ EL QR
+                  </span>
                 </div>
-                <img
-                  src={getQrImageUrl(activeVehicle.id, 180)}
-                  alt={`QR ${activeVehicle.patente}`}
-                  className="w-24 h-24 shrink-0 border border-slate-200 rounded"
-                />
+
+                {/* Separador vertical */}
+                <div className="w-[2px] self-stretch bg-black my-1 shrink-0" />
+
+                {/* Columna Derecha: Logo + Patente estilo dominio */}
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <TallerLogo dark className="w-20 h-6" />
+                  <div>
+                    <div className="text-xs font-black tracking-tight text-black leading-none">
+                      TALLER MÁLAGA
+                    </div>
+                    <div className="text-[8px] font-bold text-black uppercase tracking-tight mt-0.5">
+                      HISTORIAL DE MANTENIMIENTO
+                    </div>
+                  </div>
+                  <div className="border-2 border-black rounded-md overflow-hidden text-center bg-white">
+                    <div className="bg-black text-white text-[7px] font-black py-0.5 tracking-widest">
+                      DOMINIO
+                    </div>
+                    <div className="font-mono font-black text-lg text-black leading-tight py-0.5">
+                      {activeVehicle.patente}
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-black text-black truncate leading-none">
+                    {activeVehicle.modelo}
+                  </div>
+                  <div className="text-[9px] font-mono font-bold text-black leading-none">
+                    ID: {activeVehicle.id.toUpperCase()}
+                  </div>
+                </div>
               </div>
 
               <button
