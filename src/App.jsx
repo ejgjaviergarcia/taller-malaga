@@ -65,29 +65,51 @@ const formatKm = (num) => {
   return n.toLocaleString('es-AR') + ' km';
 };
 
-// --- Custom SVG Logo for Taller Málaga ---
-function TallerLogo({ className = 'w-10 h-10', dark = false }) {
+// --- Custom SVG Logo for Taller Málaga (Silueta deportiva original) ---
+function TallerLogo({ className = 'w-16 h-8', dark = false }) {
   const color = dark ? '#0f172a' : '#f59e0b';
   return (
     <svg
-      viewBox="0 0 64 64"
+      viewBox="0 0 260 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
+      aria-label="Logo Taller Málaga"
     >
-      <rect width="64" height="64" rx="14" fill={dark ? '#f1f5f9' : '#0f172a'} />
+      {/* Silueta superior del techo y capó */}
       <path
-        d="M14 40L19 26C20 23.5 22.5 22 25 22H39C41.5 22 44 23.5 45 26L50 40"
+        d="M6 26C14 31 20 35 28 34C48 31 78 16 112 11C136 7.5 152 11 168 20C180 26.5 189 31 202 32C222 33.5 238 38 254 46"
+        stroke={color}
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Línea inferior aerodinámica */}
+      <path
+        d="M4 33C16 40 24 44 36 42C68 38 118 39 172 40C202 40.5 224 42 246 49"
         stroke={color}
         strokeWidth="3.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <rect x="11" y="38" width="42" height="9" rx="3" fill={color} />
-      <circle cx="20" cy="48" r="4.5" fill={dark ? '#0f172a' : '#ffffff'} stroke={color} strokeWidth="2.5" />
-      <circle cx="44" cy="48" r="4.5" fill={dark ? '#0f172a' : '#ffffff'} stroke={color} strokeWidth="2.5" />
-      <circle cx="19" cy="42.5" r="1.8" fill={dark ? '#f8fafc' : '#0f172a'} />
-      <circle cx="45" cy="42.5" r="1.8" fill={dark ? '#f8fafc' : '#0f172a'} />
+      {/* Ventanilla / cabina interior */}
+      <path
+        d="M78 27C94 18 116 14 138 16C150 17 160 22 170 29C144 29 108 30 78 27Z"
+        stroke={color}
+        strokeWidth="2.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Faro / detalle frontal */}
+      <ellipse
+        cx="244"
+        cy="47"
+        rx="8"
+        ry="3.8"
+        transform="rotate(20 244 47)"
+        stroke={color}
+        strokeWidth="2.8"
+      />
     </svg>
   );
 }
@@ -672,7 +694,7 @@ export default function App() {
       <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <TallerLogo className="w-10 h-10 shrink-0" />
+            <TallerLogo className="w-20 h-9 sm:w-24 sm:h-10 shrink-0" />
             <div>
               <h1 className="text-base sm:text-lg font-black tracking-tight leading-none">
                 TALLER MÁLAGA
