@@ -135,8 +135,29 @@ export default function App() {
       return false;
     }
   });
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
+
+  // Estado para recordar credenciales del Panel Admin
+  const [rememberCredentials, setRememberCredentials] = useState(() => {
+    try {
+      return localStorage.getItem('tm_remember_admin') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [loginEmail, setLoginEmail] = useState(() => {
+    try {
+      return localStorage.getItem('tm_saved_email') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [loginPassword, setLoginPassword] = useState(() => {
+    try {
+      return localStorage.getItem('tm_saved_password') || '';
+    } catch {
+      return '';
+    }
+  });
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
@@ -221,6 +242,111 @@ export default function App() {
     }
   };
 
+  const handleDownloadLabelJpg = async () => {
+    if (!activeVehicle) return;
+
+    showToast('Generando tarjeta JPG...');
+
+    try {
+      // Descargar la imagen del QR como Blob para evitar bloqueos de seguridad (CORS) en el canvas
+      const qrResponse = await fetch(getQrImageUrl(activeVehicle.id, 400));
+      if (!qrResponse.ok) throw new Error('No se pudo obtener el código QR');
+      const qrBlob = await qrResponse.blob();
+      const qrObjectUrl = URL.createObjectURL(qrBlob);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 1000;
+      canvas.height = 600;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(20, 20, 960, 560);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 54px sans-serif';
+      ctx.fillText('TALLER MÁLAGA', 60, 120);
+
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillStyle = '#334155';
+      ctx.fillText('HISTORIAL DE MANTENIMIENTO', 60, 165);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(60, 195, 480, 6);
+
+      ctx.font = '800 42px sans-serif';
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(activeVehicle.modelo.slice(0, 22), 60, 275);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(60, 315, 360, 90);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 56px monospace';
+      ctx.fillText(activeVehicle.patente, 90, 378);
+
+      ctx.fillStyle = '#334155';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('Escaneá el QR para ver el historial', 60, 475);
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText(`CÓDIGO: ${activeVehicle.id.toUpperCase()}`, 60, 520);
+
+      const qrImg = new Image();
+      qrImg.onload = () => {
+        ctx.drawImage(qrImg, 580, 110, 360, 360);
+        URL.revokeObjectURL(qrObjectUrl);
+
+        canvas.toBlob(
+          async (blob) => {
+            if (!blob) {
+              showToast('No se pudo crear la imagen JPG.');
+              return;
+            }
+            const fileName = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
+            const file = new File([blob], fileName, { type: 'image/jpeg' });
+
+            // En celulares: abrir menú nativo para "Guardar imagen" directo en la galería
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              try {
+                await navigator.share({
+                  files: [file],
+                  title: `Etiqueta ${activeVehicle.patente}`,
+                  text: `Tarjeta QR Taller Málaga - ${activeVehicle.modelo}`
+                });
+                showToast('Listo para guardar en tu galería');
+                return;
+              } catch (shareErr) {
+                if (shareErr?.name === 'AbortError') return;
+              }
+            }
+
+            // En PC o navegadores sin Web Share API: descarga directa JPG
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+            showToast('Tarjeta JPG descargada');
+          },
+          'image/jpeg',
+          0.95
+        );
+      };
+      qrImg.onerror = () => {
+        URL.revokeObjectURL(qrObjectUrl);
+        showToast('Error al dibujar el QR en la tarjeta.');
+      };
+      qrImg.src = qrObjectUrl;
+    } catch {
+      showToast('No se pudo generar el JPG. Revisá tu conexión e intentá de nuevo.');
+    }
+  };
+
   useEffect(() => {
     fetchVehiclesFromSupabase();
   }, []);
@@ -273,6 +399,15 @@ export default function App() {
       setIsAdminLoggedIn(true);
       try {
         localStorage.setItem('tm_supabase_token', data.access_token);
+        if (rememberCredentials) {
+          localStorage.setItem('tm_remember_admin', 'true');
+          localStorage.setItem('tm_saved_email', loginEmail.trim());
+          localStorage.setItem('tm_saved_password', loginPassword);
+        } else {
+          localStorage.removeItem('tm_remember_admin');
+          localStorage.removeItem('tm_saved_email');
+          localStorage.removeItem('tm_saved_password');
+        }
       } catch {
         // ignore
       }
@@ -555,65 +690,6 @@ export default function App() {
     }
   };
 
-  const handleDownloadLabelJpg = () => {
-    if (!activeVehicle) return;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 1000;
-    canvas.height = 600;
-    const ctx = canvas.getContext('2d');
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(20, 20, 960, 560);
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '900 54px sans-serif';
-    ctx.fillText('TALLER MÁLAGA', 60, 120);
-
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillStyle = '#334155';
-    ctx.fillText('HISTORIAL DE MANTENIMIENTO', 60, 165);
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(60, 195, 480, 6);
-
-    ctx.font = '800 42px sans-serif';
-    ctx.fillStyle = '#0f172a';
-    ctx.fillText(activeVehicle.modelo.slice(0, 22), 60, 275);
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(60, 315, 360, 90);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 56px monospace';
-    ctx.fillText(activeVehicle.patente, 90, 378);
-
-    ctx.fillStyle = '#334155';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillText('Escaneá el QR para ver el historial', 60, 475);
-    ctx.font = 'bold 24px monospace';
-    ctx.fillText(`CÓDIGO: ${activeVehicle.id.toUpperCase()}`, 60, 520);
-
-    const qrImg = new Image();
-    qrImg.crossOrigin = 'anonymous';
-    qrImg.onload = () => {
-      ctx.drawImage(qrImg, 580, 110, 360, 360);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
-      const link = document.createElement('a');
-      link.download = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
-      link.href = dataUrl;
-      link.click();
-      showToast('Tarjeta JPG descargada en tu galería');
-    };
-    qrImg.onerror = () => {
-      showToast('No se pudo generar el JPG. Probá de nuevo.');
-    };
-    qrImg.src = getQrImageUrl(activeVehicle.id, 400);
-  };
-
   if (mode === 'admin-login' && !isAdminLoggedIn) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
@@ -639,6 +715,7 @@ export default function App() {
               </label>
               <input
                 type="email"
+                autoComplete="username"
                 placeholder="Tu correo de administrador"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
@@ -653,6 +730,7 @@ export default function App() {
               </label>
               <input
                 type="password"
+                autoComplete="current-password"
                 placeholder="••••••••"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
@@ -660,6 +738,16 @@ export default function App() {
                 required
               />
             </div>
+
+            <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberCredentials}
+                onChange={(e) => setRememberCredentials(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Recordar usuario y contraseña</span>
+            </label>
 
             <button
               type="submit"
