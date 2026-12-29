@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Wrench,
   QrCode,
@@ -65,35 +65,34 @@ const formatKm = (num) => {
   return n.toLocaleString('es-AR') + ' km';
 };
 
-// --- Custom SVG Logo for Taller Málaga (Silueta deportiva original) ---
-function TallerLogo({ className = 'w-16 h-8', dark = false }) {
-  const color = dark ? '#0f172a' : '#f59e0b';
+// --- Custom SVG Logo for Taller Málaga (Silueta Deportiva) ---
+function TallerLogo({ className = 'w-10 h-10', dark = false }) {
+  const strokeColor = dark ? '#000000' : '#f59e0b';
   return (
     <svg
       viewBox="0 0 260 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
-      aria-label="Logo Taller Málaga"
     >
       <path
         d="M6 26C14 31 20 35 28 34C48 31 78 16 112 11C136 7.5 152 11 168 20C180 26.5 189 31 202 32C222 33.5 238 38 254 46"
-        stroke={color}
+        stroke={strokeColor}
         strokeWidth="4.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M4 33C16 40 24 44 36 42C68 38 118 39 172 40C202 40.5 224 42 246 49"
-        stroke={color}
-        strokeWidth="3.5"
+        stroke={strokeColor}
+        strokeWidth="4.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M78 27C94 18 116 14 138 16C150 17 160 22 170 29C144 29 108 30 78 27Z"
-        stroke={color}
-        strokeWidth="2.8"
+        stroke={strokeColor}
+        strokeWidth="4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -103,8 +102,8 @@ function TallerLogo({ className = 'w-16 h-8', dark = false }) {
         rx="8"
         ry="3.8"
         transform="rotate(20 244 47)"
-        stroke={color}
-        strokeWidth="2.8"
+        stroke={strokeColor}
+        strokeWidth="4"
       />
     </svg>
   );
@@ -131,29 +130,8 @@ export default function App() {
       return false;
     }
   });
-
-  // Estado para recordar credenciales del Panel Admin
-  const [rememberCredentials, setRememberCredentials] = useState(() => {
-    try {
-      return localStorage.getItem('tm_remember_admin') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [loginEmail, setLoginEmail] = useState(() => {
-    try {
-      return localStorage.getItem('tm_saved_email') || '';
-    } catch {
-      return '';
-    }
-  });
-  const [loginPassword, setLoginPassword] = useState(() => {
-    try {
-      return localStorage.getItem('tm_saved_password') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
@@ -166,9 +144,11 @@ export default function App() {
   const [showQRModal, setShowQRModal] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [scanInput, setScanInput] = useState('');
+  const [cameraError, setCameraError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
 
-  const [editingVehicleId, setEditingVehicleId] = useState(null);
   const [newVehicle, setNewVehicle] = useState({ modelo: '', patente: '', cliente: '' });
   const [editingLogId, setEditingLogId] = useState(null);
   const [logForm, setLogForm] = useState({
@@ -243,6 +223,116 @@ export default function App() {
     fetchVehiclesFromSupabase();
   }, []);
 
+  // --- Escáner de cámara en vivo con jsQR cuando se abre showScanModal ---
+  useEffect(() => {
+    if (!showScanModal) return;
+
+    let stream = null;
+    let animationId = null;
+    let active = true;
+    setCameraError('');
+
+    const loadJsQR = () =>
+      new Promise((resolve, reject) => {
+        if (window.jsQR) return resolve(window.jsQR);
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+        script.async = true;
+        script.onload = () => resolve(window.jsQR);
+        script.onerror = () => reject(new Error('No se pudo cargar el lector QR'));
+        document.head.appendChild(script);
+      });
+
+    const handleDetectedCode = (raw) => {
+      if (!raw) return;
+      let code = raw.trim();
+      try {
+        if (code.includes('?v=')) {
+          const url = new URL(code.startsWith('http') ? code : `https://${code}`);
+          code = url.searchParams.get('v') || code;
+        }
+      } catch {
+        // mantener raw
+      }
+      const q = code.toLowerCase();
+      const found = vehicles.find(
+        (v) => v.id.toLowerCase() === q || v.patente.toLowerCase() === q
+      );
+      if (found) {
+        active = false;
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        setActiveVehicleId(found.id);
+        setShowScanModal(false);
+        setScanInput('');
+        openNewLogForm();
+        showToast(`Vehículo ${found.patente} encontrado`);
+      } else {
+        setCameraError(`QR leído (${code}), pero no coincide con ningún vehículo.`);
+      }
+    };
+
+    const startCamera = async () => {
+      try {
+        const jsQR = await loadJsQR();
+        if (!active) return;
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          setCameraError('Tu navegador no permite abrir la cámara. Buscá por patente abajo.');
+          return;
+        }
+
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } }
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          video.setAttribute('playsinline', true);
+          await video.play();
+        }
+
+        const tick = () => {
+          if (!active) return;
+          const v = videoRef.current;
+          const c = canvasRef.current;
+          if (v && c && v.readyState === v.HAVE_ENOUGH_DATA) {
+            c.height = v.videoHeight;
+            c.width = v.videoWidth;
+            const context = c.getContext('2d', { willReadFrequently: true });
+            context.drawImage(v, 0, 0, c.width, c.height);
+            const imageData = context.getImageData(0, 0, c.width, c.height);
+            const qr = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: 'dontInvert'
+            });
+            if (qr && qr.data) {
+              handleDetectedCode(qr.data);
+              if (!active) return;
+            }
+          }
+          animationId = requestAnimationFrame(tick);
+        };
+        animationId = requestAnimationFrame(tick);
+      } catch {
+        if (active) {
+          setCameraError('No se pudo acceder a la cámara. Verificá los permisos o buscá por patente.');
+        }
+      }
+    };
+
+    startCamera();
+
+    return () => {
+      active = false;
+      if (animationId) cancelAnimationFrame(animationId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [showScanModal, vehicles]);
+
   const activeVehicle = useMemo(
     () => vehicles.find((v) => v.id === activeVehicleId) || vehicles[0] || null,
     [vehicles, activeVehicleId]
@@ -261,223 +351,12 @@ export default function App() {
   }, [vehicles, searchQuery]);
 
   const getVehicleUrl = (vehicleId) => {
-    return `${window.location.origin}/?v=${encodeURIComponent(vehicleId)}`;
+    return `https://sites.google.com/view/taller-malaga-tucum-/full-page-embed?v=${encodeURIComponent(vehicleId)}`;
   };
 
   const getQrImageUrl = (vehicleId, size = 320) => {
     const data = encodeURIComponent(getVehicleUrl(vehicleId));
     return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=8&data=${data}`;
-  };
-
-  const handleDownloadLabelJpg = async () => {
-    if (!activeVehicle) return;
-
-    showToast('Generando tarjeta JPG...');
-
-    try {
-      const qrResponse = await fetch(getQrImageUrl(activeVehicle.id, 400));
-      if (!qrResponse.ok) throw new Error('No se pudo obtener el código QR');
-      const qrBlob = await qrResponse.blob();
-      const qrObjectUrl = URL.createObjectURL(qrBlob);
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 1000;
-      canvas.height = 600;
-      const ctx = canvas.getContext('2d');
-
-      // Fondo blanco puro para impresión térmica nítida
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Marco exterior redondeado y limpio (negro puro)
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.roundRect(18, 18, canvas.width - 36, canvas.height - 36, 28);
-      ctx.stroke();
-
-      // --- Columna Izquierda: Esquinas de escáner [ ] y texto ---
-      const qrSize = 370;
-      const qrX = 56;
-      const qrY = 92;
-
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 12;
-      ctx.lineCap = 'round';
-      const cLen = 46;
-      const pad = 12;
-      const x1 = qrX - pad;
-      const y1 = qrY - pad;
-      const x2 = qrX + qrSize + pad;
-      const y2 = qrY + qrSize + pad;
-
-      // Superior izquierda
-      ctx.beginPath();
-      ctx.moveTo(x1, y1 + cLen);
-      ctx.lineTo(x1, y1);
-      ctx.lineTo(x1 + cLen, y1);
-      ctx.stroke();
-      // Superior derecha
-      ctx.beginPath();
-      ctx.moveTo(x2 - cLen, y1);
-      ctx.lineTo(x2, y1);
-      ctx.lineTo(x2, y1 + cLen);
-      ctx.stroke();
-      // Inferior izquierda
-      ctx.beginPath();
-      ctx.moveTo(x1, y2 - cLen);
-      ctx.lineTo(x1, y2);
-      ctx.lineTo(x1 + cLen, y2);
-      ctx.stroke();
-      // Inferior derecha
-      ctx.beginPath();
-      ctx.moveTo(x2 - cLen, y2);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2, y2 - cLen);
-      ctx.stroke();
-
-      // Texto debajo del QR
-      ctx.fillStyle = '#000000';
-      ctx.font = '900 32px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillText('ESCANEÁ EL QR', qrX + qrSize / 2, 536);
-
-      // --- Separador vertical sutil ---
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(476, 62);
-      ctx.lineTo(476, canvas.height - 62);
-      ctx.stroke();
-
-      // --- Columna Derecha: Identidad + Patente ---
-      const rx = 516;
-      const rWidth = canvas.width - rx - 52;
-      ctx.textAlign = 'left';
-
-      // Silueta deportiva simplificada de Taller Málaga
-      ctx.save();
-      ctx.translate(rx, 58);
-      ctx.scale(1.6, 1.35);
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 4.2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(6, 26);
-      ctx.bezierCurveTo(14, 31, 20, 35, 28, 34);
-      ctx.bezierCurveTo(48, 31, 78, 16, 112, 11);
-      ctx.bezierCurveTo(136, 7.5, 152, 11, 168, 20);
-      ctx.bezierCurveTo(180, 26.5, 189, 31, 202, 32);
-      ctx.bezierCurveTo(222, 33.5, 238, 38, 254, 46);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(4, 33);
-      ctx.bezierCurveTo(16, 40, 24, 44, 36, 42);
-      ctx.bezierCurveTo(68, 38, 118, 39, 172, 40);
-      ctx.bezierCurveTo(202, 40.5, 224, 42, 246, 49);
-      ctx.stroke();
-      ctx.restore();
-
-      // Nombre del taller
-      ctx.fillStyle = '#000000';
-      ctx.font = '900 46px sans-serif';
-      ctx.fillText('TALLER MÁLAGA', rx, 198);
-
-      ctx.font = '800 24px sans-serif';
-      ctx.fillText('HISTORIAL DE MANTENIMIENTO', rx, 234);
-
-      // Recuadro estilo patente oficial (fondo blanco, borde negro grueso)
-      const pY = 266;
-      const pH = 128;
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.roundRect(rx, pY, rWidth, pH, 14);
-      ctx.fill();
-      ctx.stroke();
-
-      // Franja superior de la patente
-      ctx.fillStyle = '#000000';
-      ctx.beginPath();
-      ctx.roundRect(rx, pY, rWidth, 26, [12, 12, 0, 0]);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 17px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('DOMINIO', rx + rWidth / 2, pY + 14);
-
-      // Texto de la patente gigante
-      ctx.fillStyle = '#000000';
-      ctx.font = '900 72px monospace';
-      ctx.fillText(activeVehicle.patente, rx + rWidth / 2, pY + 78);
-
-      // Modelo y Código abajo
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = '#000000';
-      ctx.font = '900 36px sans-serif';
-      ctx.fillText(activeVehicle.modelo.slice(0, 19), rx, 466);
-
-      ctx.font = '800 28px monospace';
-      ctx.fillText(`ID: ${activeVehicle.id.toUpperCase()}`, rx, 522);
-
-      const qrImg = new Image();
-      qrImg.onload = () => {
-        ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
-        URL.revokeObjectURL(qrObjectUrl);
-
-        canvas.toBlob(
-          async (blob) => {
-            if (!blob) {
-              showToast('No se pudo crear la imagen JPG.');
-              return;
-            }
-            const fileName = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
-            const file = new File([blob], fileName, { type: 'image/jpeg' });
-
-            // En celulares: abrir menú nativo para "Guardar imagen" directo en la galería
-            if (navigator.canShare && navigator.canShare({ files: [file] })) {
-              try {
-                await navigator.share({
-                  files: [file],
-                  title: `Etiqueta ${activeVehicle.patente}`,
-                  text: `Tarjeta QR Taller Málaga - ${activeVehicle.modelo}`
-                });
-                showToast('Listo para guardar en tu galería');
-                return;
-              } catch (shareErr) {
-                if (shareErr?.name === 'AbortError') return;
-              }
-            }
-
-            // En PC o navegadores sin Web Share API: descarga directa JPG
-            const blobUrl = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = blobUrl;
-            link.download = fileName;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-            showToast('Tarjeta JPG descargada');
-          },
-          'image/jpeg',
-          0.95
-        );
-      };
-      qrImg.onerror = () => {
-        URL.revokeObjectURL(qrObjectUrl);
-        showToast('Error al dibujar el QR en la tarjeta.');
-      };
-      qrImg.src = qrObjectUrl;
-    } catch {
-      showToast('No se pudo generar el JPG. Revisá tu conexión e intentá de nuevo.');
-    }
   };
 
   const handleLogin = async (e) => {
@@ -502,15 +381,6 @@ export default function App() {
       setIsAdminLoggedIn(true);
       try {
         localStorage.setItem('tm_supabase_token', data.access_token);
-        if (rememberCredentials) {
-          localStorage.setItem('tm_remember_admin', 'true');
-          localStorage.setItem('tm_saved_email', loginEmail.trim());
-          localStorage.setItem('tm_saved_password', loginPassword);
-        } else {
-          localStorage.removeItem('tm_remember_admin');
-          localStorage.removeItem('tm_saved_email');
-          localStorage.removeItem('tm_saved_password');
-        }
       } catch {
         // ignore
       }
@@ -535,89 +405,38 @@ export default function App() {
     showToast('Sesión cerrada');
   };
 
-  const openNewVehicleModal = () => {
-    setEditingVehicleId(null);
-    setNewVehicle({ modelo: '', patente: '', cliente: '' });
-    setShowAddVehicleModal(true);
-  };
-
-  const openEditVehicleModal = (vehicle) => {
-    setEditingVehicleId(vehicle.id);
-    setNewVehicle({
-      modelo: vehicle.modelo,
-      patente: vehicle.patente,
-      cliente: vehicle.cliente
-    });
-    setShowAddVehicleModal(true);
-  };
-
   const handleAddVehicle = async (e) => {
     e.preventDefault();
     if (!newVehicle.modelo.trim() || !newVehicle.patente.trim()) return;
 
+    const newId = generateCode();
     const payload = {
+      id: newId,
       modelo: newVehicle.modelo.trim(),
       patente: newVehicle.patente.trim().toUpperCase(),
       cliente_nombre: newVehicle.cliente.trim() || 'Cliente Particular'
     };
 
     try {
-      if (editingVehicleId) {
-        const res = await fetch(
-          `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${editingVehicleId}`,
-          {
-            method: 'PATCH',
-            headers: supabaseHeaders(authToken),
-            body: JSON.stringify(payload)
-          }
-        );
-        if (!res.ok) {
-          const errText = await res.text();
-          alert(`Error al actualizar vehículo (${res.status}):\n\n${errText}`);
-          return;
-        }
-
-        setVehicles((prev) =>
-          prev.map((v) =>
-            v.id === editingVehicleId
-              ? {
-                  ...v,
-                  modelo: payload.modelo,
-                  patente: payload.patente,
-                  cliente: payload.cliente_nombre
-                }
-              : v
-          )
-        );
-        setEditingVehicleId(null);
-        setNewVehicle({ modelo: '', patente: '', cliente: '' });
-        setShowAddVehicleModal(false);
-        showToast(`Vehículo ${payload.patente} actualizado`);
-        return;
-      }
-
-      const newId = generateCode();
-      const createPayload = { id: newId, ...payload };
-
       const res = await fetch(`${SUPABASE_URL}/rest/v1/vehicles`, {
         method: 'POST',
         headers: {
           ...supabaseHeaders(authToken),
           Prefer: 'return=representation'
         },
-        body: JSON.stringify(createPayload)
+        body: JSON.stringify(payload)
       });
       if (!res.ok) {
         const errText = await res.text();
-        alert(`Error de Supabase (${res.status}):\n\n${errText}`);
+        showToast(`Error de Supabase (${res.status}): ${errText}`);
         return;
       }
 
       const vehicleObj = {
-        id: createPayload.id,
-        modelo: createPayload.modelo,
-        patente: createPayload.patente,
-        cliente: createPayload.cliente_nombre,
+        id: payload.id,
+        modelo: payload.modelo,
+        patente: payload.patente,
+        cliente: payload.cliente_nombre,
         logs: []
       };
 
@@ -627,7 +446,7 @@ export default function App() {
       setShowAddVehicleModal(false);
       showToast(`Vehículo ${vehicleObj.patente} creado en la nube`);
     } catch (err) {
-      alert(`Error de conexión:\n\n${err?.message || err}`);
+      showToast(`Error de conexión: ${err?.message || err}`);
     }
   };
 
@@ -676,7 +495,7 @@ export default function App() {
         );
         if (!res.ok) {
           const errText = await res.text();
-          alert(`Error al actualizar servicio (${res.status}):\n\n${errText}`);
+          showToast(`Error al actualizar servicio (${res.status}): ${errText}`);
           return;
         }
 
@@ -720,7 +539,7 @@ export default function App() {
         });
         if (!res.ok) {
           const errText = await res.text();
-          alert(`Error al guardar servicio (${res.status}):\n\n${errText}`);
+          showToast(`Error al guardar servicio (${res.status}): ${errText}`);
           return;
         }
         const inserted = await res.json();
@@ -752,7 +571,7 @@ export default function App() {
       setShowLogForm(false);
       setEditingLogId(null);
     } catch (err) {
-      alert(`Error de conexión:\n\n${err?.message || err}`);
+      showToast(`Error de conexión: ${err?.message || err}`);
     }
   };
 
@@ -844,6 +663,122 @@ export default function App() {
     }
   };
 
+  const handleDownloadLabelJpg = () => {
+    if (!activeVehicle) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 1000;
+    canvas.height = 600;
+    const ctx = canvas.getContext('2d');
+
+    // Fondo blanco puro
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Marco redondeado exterior en negro puro
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, canvas.width - 28, canvas.height - 28, 28);
+    ctx.stroke();
+
+    // Franja superior negra con título protagonista ocupando todo el ancho
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    ctx.roundRect(14, 14, canvas.width - 28, 134, [26, 26, 0, 0]);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 58px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('HISTORIAL DE MANTENIMIENTO', canvas.width / 2, 82, canvas.width - 56);
+
+    // --- Columna Izquierda (50%): Modelo, Patente, Línea y Logo Taller Málaga ocupando todo el alto ---
+    const lx = 32;
+    const leftWidth = 482;
+    const leftCenterX = lx + leftWidth / 2;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#000000';
+
+    // Modelo del vehículo (centrado y más grande)
+    ctx.font = '900 58px sans-serif';
+    ctx.fillText(activeVehicle.modelo.slice(0, 17), leftCenterX, 224, leftWidth);
+
+    // Patente (centrada y gigante ocupando todo el ancho izquierdo)
+    ctx.font = '900 88px monospace';
+    ctx.fillText(activeVehicle.patente, leftCenterX, 332, leftWidth);
+
+    // Línea divisoria horizontal
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(lx, 356, leftWidth - 4, 8);
+
+    // Silueta deportiva original de Taller Málaga (en negro puro para térmica)
+    ctx.save();
+    ctx.translate(lx, 372);
+    ctx.scale(1.85, 1.6);
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(6, 26);
+    ctx.bezierCurveTo(14, 31, 20, 35, 28, 34);
+    ctx.bezierCurveTo(48, 31, 78, 16, 112, 11);
+    ctx.bezierCurveTo(136, 7.5, 152, 11, 168, 20);
+    ctx.bezierCurveTo(180, 26.5, 189, 31, 202, 32);
+    ctx.bezierCurveTo(222, 33.5, 238, 38, 254, 46);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(4, 33);
+    ctx.bezierCurveTo(16, 40, 24, 44, 36, 42);
+    ctx.bezierCurveTo(68, 38, 118, 39, 172, 40);
+    ctx.bezierCurveTo(202, 40.5, 224, 42, 246, 49);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(78, 27);
+    ctx.bezierCurveTo(94, 18, 116, 14, 138, 16);
+    ctx.bezierCurveTo(150, 17, 160, 22, 170, 29);
+    ctx.bezierCurveTo(144, 29, 108, 30, 78, 27);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(244, 47, 8, 3.8, (20 * Math.PI) / 180, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Texto "Taller Málaga" bien grande ocupando todo el ancho izquierdo
+    // Texto "Taller Málaga" bien grande centrado ocupando todo el ancho izquierdo
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.font = '900 58px sans-serif';
+    ctx.fillText('Taller Málaga', leftCenterX, 548, leftWidth);
+
+    // --- Columna Derecha (50%): QR ocupando toda la mitad derecha ---
+    const qrSize = 420;
+    const qrX = 536;
+    const qrY = 152;
+
+    const qrImg = new Image();
+    qrImg.crossOrigin = 'anonymous';
+    qrImg.onload = () => {
+      ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+      const link = document.createElement('a');
+      link.download = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
+      link.href = dataUrl;
+      link.click();
+      showToast('Tarjeta JPG descargada en tu galería');
+    };
+    qrImg.onerror = () => {
+      showToast('No se pudo generar el JPG. Probá de nuevo.');
+    };
+    qrImg.src = getQrImageUrl(activeVehicle.id, 440);
+  };
+
   if (mode === 'admin-login' && !isAdminLoggedIn) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
@@ -869,7 +804,6 @@ export default function App() {
               </label>
               <input
                 type="email"
-                autoComplete="username"
                 placeholder="Tu correo de administrador"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
@@ -884,7 +818,6 @@ export default function App() {
               </label>
               <input
                 type="password"
-                autoComplete="current-password"
                 placeholder="••••••••"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
@@ -892,16 +825,6 @@ export default function App() {
                 required
               />
             </div>
-
-            <label className="flex items-center gap-2 text-sm text-slate-600 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberCredentials}
-                onChange={(e) => setRememberCredentials(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-amber-500 focus:ring-amber-500"
-              />
-              <span>Recordar usuario y contraseña</span>
-            </label>
 
             <button
               type="submit"
@@ -936,13 +859,13 @@ export default function App() {
       <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <TallerLogo className="w-20 h-9 sm:w-24 sm:h-10 shrink-0" />
+            <TallerLogo className="w-16 h-8 shrink-0" />
             <div>
               <h1 className="text-base sm:text-lg font-black tracking-tight leading-none">
                 TALLER MÁLAGA
               </h1>
               <p className="text-[11px] text-amber-400 font-bold tracking-wider uppercase mt-0.5">
-                AutoTrack QR
+                Lomas de Tafí
               </p>
             </div>
           </div>
@@ -999,7 +922,7 @@ export default function App() {
                   Escanear / Buscar QR
                 </button>
                 <button
-                  onClick={openNewVehicleModal}
+                  onClick={() => setShowAddVehicleModal(true)}
                   className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center gap-2 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -1103,13 +1026,6 @@ export default function App() {
                     >
                       <Plus className="w-4 h-4" />
                       Agregar Servicio
-                    </button>
-                    <button
-                      onClick={() => openEditVehicleModal(activeVehicle)}
-                      title="Editar datos del vehículo"
-                      className="p-3 rounded-xl bg-slate-800 hover:bg-amber-500 text-slate-300 hover:text-slate-900 transition cursor-pointer"
-                    >
-                      <Edit3 className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() =>
@@ -1304,25 +1220,38 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleScanLookup} className="p-5 space-y-4">
-              <p className="text-sm text-slate-600">
-                Ingresá el código del QR (ej: <span className="font-mono font-bold">tm-8f92a</span>), pegá el link escaneado o escribí la patente.
-              </p>
-              <input
-                type="text"
-                autoFocus
-                placeholder="Patente o código QR..."
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
-                className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-              <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black cursor-pointer"
-              >
-                Abrir Historial
-              </button>
-            </form>
+            <div className="p-5 space-y-4">
+              <div className="relative rounded-xl overflow-hidden bg-slate-900 aspect-square max-h-64 w-full flex items-center justify-center">
+                <video ref={videoRef} className="w-full h-full object-cover" muted />
+                <canvas ref={canvasRef} className="hidden" />
+                <div className="pointer-events-none absolute inset-8 border-2 border-amber-400 rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+              </div>
+
+              {cameraError && (
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold text-center">
+                  {cameraError}
+                </div>
+              )}
+
+              <form onSubmit={handleScanLookup} className="space-y-3 pt-1 border-t border-slate-100">
+                <p className="text-xs text-slate-500 text-center">
+                  Apuntá la cámara al QR o ingresá la patente / código manualmente:
+                </p>
+                <input
+                  type="text"
+                  placeholder="Patente o código QR..."
+                  value={scanInput}
+                  onChange={(e) => setScanInput(e.target.value)}
+                  className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 font-black cursor-pointer"
+                >
+                  Abrir Historial
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       )}
@@ -1333,15 +1262,9 @@ export default function App() {
             <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
               <h3 className="font-black flex items-center gap-2">
                 <Car className="w-5 h-5 text-amber-400" />
-                {editingVehicleId ? 'Editar Vehículo' : 'Nuevo Vehículo'}
+                Nuevo Vehículo
               </h3>
-              <button
-                onClick={() => {
-                  setShowAddVehicleModal(false);
-                  setEditingVehicleId(null);
-                }}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
+              <button onClick={() => setShowAddVehicleModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1382,7 +1305,7 @@ export default function App() {
                 type="submit"
                 className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black cursor-pointer"
               >
-                {editingVehicleId ? 'Guardar Cambios' : 'Guardar Vehículo'}
+                Guardar Vehículo
               </button>
             </form>
           </div>
@@ -1469,53 +1392,33 @@ export default function App() {
             </div>
 
             <div className="p-5 space-y-4">
-              {/* Vista previa fiel al nuevo diseño de la tarjeta JPG (50×30mm) */}
-              <div className="border-[3px] border-black rounded-xl p-3 flex items-center gap-3 bg-white">
-                {/* Columna Izquierda: QR con esquinas de escáner */}
-                <div className="flex flex-col items-center shrink-0">
-                  <div className="relative p-1.5">
-                    <span className="absolute top-0 left-0 w-3 h-3 border-t-[3px] border-l-[3px] border-black rounded-tl-sm" />
-                    <span className="absolute top-0 right-0 w-3 h-3 border-t-[3px] border-r-[3px] border-black rounded-tr-sm" />
-                    <span className="absolute bottom-0 left-0 w-3 h-3 border-b-[3px] border-l-[3px] border-black rounded-bl-sm" />
-                    <span className="absolute bottom-0 right-0 w-3 h-3 border-b-[3px] border-r-[3px] border-black rounded-br-sm" />
-                    <img
-                      src={getQrImageUrl(activeVehicle.id, 180)}
-                      alt={`QR ${activeVehicle.patente}`}
-                      className="w-24 h-24 block"
-                    />
+              <div className="border-2 border-slate-900 rounded-xl overflow-hidden bg-white">
+                <div className="bg-slate-900 text-white text-center py-2.5 px-2">
+                  <div className="text-base sm:text-lg font-black tracking-tight uppercase leading-none">
+                    HISTORIAL DE MANTENIMIENTO
                   </div>
-                  <span className="text-[9px] font-black tracking-wide text-black mt-1">
-                    ESCANEÁ EL QR
-                  </span>
                 </div>
-
-                {/* Separador vertical */}
-                <div className="w-[2px] self-stretch bg-black my-1 shrink-0" />
-
-                {/* Columna Derecha: Logo + Patente estilo dominio */}
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <TallerLogo dark className="w-20 h-6" />
-                  <div>
-                    <div className="text-xs font-black tracking-tight text-black leading-none">
-                      TALLER MÁLAGA
+                <div className="grid grid-cols-2 items-center gap-2 p-2">
+                  <div className="min-w-0 flex flex-col justify-between h-full py-0.5 space-y-1 text-center">
+                    <div className="text-xl sm:text-2xl font-black text-slate-900 truncate leading-tight">
+                      {activeVehicle.modelo}
                     </div>
-                    <div className="text-[8px] font-bold text-black uppercase tracking-tight mt-0.5">
-                      HISTORIAL DE MANTENIMIENTO
-                    </div>
-                  </div>
-                  <div className="border-2 border-black rounded-md overflow-hidden text-center bg-white">
-                    <div className="bg-black text-white text-[7px] font-black py-0.5 tracking-widest">
-                      DOMINIO
-                    </div>
-                    <div className="font-mono font-black text-lg text-black leading-tight py-0.5">
+                    <div className="font-mono font-black text-3xl text-slate-900 tracking-wide leading-none">
                       {activeVehicle.patente}
                     </div>
+                    <div className="border-t-2 border-slate-900 pt-1">
+                      <TallerLogo className="w-full h-10" dark />
+                      <div className="text-lg font-black text-slate-900 leading-none text-center">
+                        Taller <span className="italic">Málaga</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[11px] font-black text-black truncate leading-none">
-                    {activeVehicle.modelo}
-                  </div>
-                  <div className="text-[9px] font-mono font-bold text-black leading-none">
-                    ID: {activeVehicle.id.toUpperCase()}
+                  <div className="flex items-center justify-center">
+                    <img
+                      src={getQrImageUrl(activeVehicle.id, 240)}
+                      alt={`QR ${activeVehicle.patente}`}
+                      className="w-full max-w-[170px] aspect-square object-contain"
+                    />
                   </div>
                 </div>
               </div>
