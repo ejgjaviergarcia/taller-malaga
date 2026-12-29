@@ -666,6 +666,20 @@ export default function App() {
   const handleDownloadLabelJpg = () => {
     if (!activeVehicle) return;
 
+    const drawRoundedRect = (c, x, y, w, h, r) => {
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.lineTo(x + w - r, y);
+      c.quadraticCurveTo(x + w, y, x + w, y + r);
+      c.lineTo(x + w, y + h - r);
+      c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      c.lineTo(x + r, y + h);
+      c.quadraticCurveTo(x, y + h, x, y + h - r);
+      c.lineTo(x, y + r);
+      c.quadraticCurveTo(x, y, x + r, y);
+      c.closePath();
+    };
+
     const canvas = document.createElement('canvas');
     canvas.width = 1000;
     canvas.height = 600;
@@ -675,17 +689,23 @@ export default function App() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Marco redondeado exterior en negro puro
+    // Marco redondeado exterior en negro puro (compatible con todos los celulares)
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.roundRect(14, 14, canvas.width - 28, canvas.height - 28, 28);
+    drawRoundedRect(ctx, 14, 14, canvas.width - 28, canvas.height - 28, 28);
     ctx.stroke();
 
     // Franja superior negra con título protagonista ocupando todo el ancho
     ctx.fillStyle = '#000000';
     ctx.beginPath();
-    ctx.roundRect(14, 14, canvas.width - 28, 134, [26, 26, 0, 0]);
+    ctx.moveTo(14 + 26, 14);
+    ctx.lineTo(canvas.width - 14 - 26, 14);
+    ctx.quadraticCurveTo(canvas.width - 14, 14, canvas.width - 14, 14 + 26);
+    ctx.lineTo(canvas.width - 14, 14 + 134);
+    ctx.lineTo(14, 14 + 134);
+    ctx.lineTo(14, 14 + 26);
+    ctx.quadraticCurveTo(14, 14, 14 + 26, 14);
+    ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
@@ -766,12 +786,42 @@ export default function App() {
     qrImg.crossOrigin = 'anonymous';
     qrImg.onload = () => {
       ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
-      const link = document.createElement('a');
-      link.download = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
-      link.href = dataUrl;
-      link.click();
-      showToast('Tarjeta JPG descargada en tu galería');
+      const fileName = `etiqueta-${activeVehicle.patente.replace(/\s+/g, '')}.jpg`;
+
+      const fallbackDownload = () => {
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast('Tarjeta JPG descargada en tu galería');
+      };
+
+      if (canvas.toBlob) {
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              fallbackDownload();
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.download = fileName;
+            link.href = url;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showToast('Tarjeta JPG descargada en tu galería');
+          },
+          'image/jpeg',
+          0.95
+        );
+      } else {
+        fallbackDownload();
+      }
     };
     qrImg.onerror = () => {
       showToast('No se pudo generar el JPG. Probá de nuevo.');
