@@ -195,6 +195,10 @@ export default function App() {
             servicio: l.servicio,
             notas: l.notas_publicas || ''
           }))
+          .sort((a, b) => {
+            if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+            return (Number(b.kilometraje) || 0) - (Number(a.kilometraje) || 0);
+          })
       }));
 
       setVehicles(combined);
@@ -460,9 +464,26 @@ export default function App() {
 
   const openNewLogForm = () => {
     setEditingLogId(null);
+    let savedKm = '';
+    if (activeVehicle) {
+      try {
+        const raw = localStorage.getItem(`tm_last_km_${activeVehicle.id}`);
+        if (raw) {
+          const { km, ts } = JSON.parse(raw);
+          const sixHoursMs = 6 * 60 * 60 * 1000;
+          if (Date.now() - ts < sixHoursMs && km) {
+            savedKm = String(km);
+          } else {
+            localStorage.removeItem(`tm_last_km_${activeVehicle.id}`);
+          }
+        }
+      } catch {
+        // ignorar errores de localStorage
+      }
+    }
     setLogForm({
       fecha: new Date().toISOString().split('T')[0],
-      kilometraje: '',
+      kilometraje: savedKm,
       servicio: '',
       notas: ''
     });
@@ -525,7 +546,10 @@ export default function App() {
                           }
                         : l
                     )
-                    .sort((a, b) => (a.fecha < b.fecha ? 1 : -1))
+                    .sort((a, b) => {
+                      if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+                      return (Number(b.kilometraje) || 0) - (Number(a.kilometraje) || 0);
+                    })
                 }
           )
         );
@@ -566,14 +590,25 @@ export default function App() {
             v.id !== activeVehicle.id
               ? v
               : {
-                  ...v,
-                  logs: [newLog, ...v.logs].sort((a, b) =>
-                    a.fecha < b.fecha ? 1 : -1
-                  )
+                  logs: [newLog, ...v.logs].sort((a, b) => {
+                    if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+                    return (Number(b.kilometraje) || 0) - (Number(a.kilometraje) || 0);
+                  })
                 }
           )
         );
         showToast('Nuevo mantenimiento guardado en la nube');
+      }
+
+      if (kmNum > 0) {
+        try {
+          localStorage.setItem(
+            `tm_last_km_${activeVehicle.id}`,
+            JSON.stringify({ km: kmNum, ts: Date.now() })
+          );
+        } catch {
+          // ignorar errores de localStorage
+        }
       }
 
       setShowLogForm(false);
