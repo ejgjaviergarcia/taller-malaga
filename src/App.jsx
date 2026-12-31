@@ -347,10 +347,10 @@ export default function App() {
     };
   }, [showScanModal, vehicles]);
 
-  const activeVehicle = useMemo(
-    () => vehicles.find((v) => v.id === activeVehicleId) || vehicles[0] || null,
-    [vehicles, activeVehicleId]
-  );
+  const activeVehicle = useMemo(() => {
+    if (!activeVehicleId) return mode === 'admin' ? vehicles[0] || null : null;
+    return vehicles.find((v) => v.id === activeVehicleId) || (mode === 'admin' ? vehicles[0] || null : null);
+  }, [vehicles, activeVehicleId, mode]);
 
   const filteredVehicles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
