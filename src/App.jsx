@@ -1372,7 +1372,7 @@ export default function App() {
                               {formatKm(log.kilometraje)}
                             </span>
                           </div>
-                          <h4 className="text-base sm:text-lg font-black text-slate-900">
+                          <h4 className="text-base sm:text-lg font-black text-slate-900 whitespace-pre-line">
                             {log.servicio}
                           </h4>
                           {log.notas && (
@@ -1617,10 +1617,10 @@ export default function App() {
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Servicio realizado *</label>
-                <input
-                  type="text"
+                <textarea
+                  rows={3}
                   required
-                  placeholder="Ej: Cambio de aceite y filtros"
+                  placeholder={"Ej:\n2 extremos\n2 axiales"}
                   value={logForm.servicio}
                   onChange={(e) => setLogForm({ ...logForm, servicio: e.target.value })}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
