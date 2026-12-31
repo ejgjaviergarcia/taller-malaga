@@ -221,8 +221,10 @@ export default function App() {
           return;
         }
       }
-      if (combined.length > 0 && !combined.some((v) => v.id === activeVehicleId)) {
+      if (isAdminLoggedIn && combined.length > 0 && !combined.some((v) => v.id === activeVehicleId)) {
         setActiveVehicleId(combined[0].id);
+      } else if (!isAdminLoggedIn) {
+        setActiveVehicleId('');
       }
     } catch {
       showToast('No se pudieron cargar los datos de Supabase.');
@@ -1076,14 +1078,33 @@ export default function App() {
             <p className="text-slate-600 font-semibold">Cargando historial desde la nube...</p>
           </div>
         ) : !activeVehicle ? (
-          <div className="bg-white rounded-2xl p-12 text-center border border-slate-200 shadow-sm">
-            <Car className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-            <h2 className="text-lg font-black text-slate-800">No hay vehículos cargados</h2>
-            <p className="text-slate-500 text-sm mt-1">
+          <div className="bg-white rounded-2xl p-8 sm:p-12 text-center border border-slate-200 shadow-sm max-w-xl mx-auto space-y-4">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 mx-auto">
+              <QrCode className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900">
+              {mode === 'admin'
+                ? 'No hay vehículos cargados'
+                : 'Tu historial está disponible en el taller'}
+            </h2>
+            <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
               {mode === 'admin'
                 ? 'Tocá "Nuevo Vehículo" para cargar el primero.'
-                : 'Escaneá un código QR válido de Taller Málaga.'}
+                : 'Estamos actualizando nuestras etiquetas QR. En tu próxima visita te reimprimimos la nueva etiqueta sin cargo para que puedas ver tu historial directo desde el celular.'}
             </p>
+            {mode !== 'admin' && (
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                <a
+                  href="https://wa.me/5493816166051?text=Hola%20Edgardo%2C%20escanee%20el%20QR%20viejo%20de%20mi%20auto%20y%20quiero%20reimprimir%20la%20etiqueta"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center gap-2 transition shadow-sm"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  Consultar por WhatsApp
+                </a>
+              </div>
+            )}
           </div>
         ) : (
           <>
