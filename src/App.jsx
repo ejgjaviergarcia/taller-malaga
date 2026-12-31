@@ -811,7 +811,6 @@ export default function App() {
     ctx.stroke();
     ctx.restore();
 
-    // Texto "Taller Málaga" bien grande ocupando todo el ancho izquierdo
     // Texto "Taller Málaga" bien grande centrado ocupando todo el ancho izquierdo
     ctx.fillStyle = '#000000';
     ctx.textAlign = 'center';
