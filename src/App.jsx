@@ -119,6 +119,13 @@ export default function App() {
       return null;
     }
   });
+  const [refreshToken, setRefreshToken] = useState(() => {
+    try {
+      return localStorage.getItem('tm_supabase_refresh_token') || null;
+    } catch {
+      return null;
+    }
+  });
 
   const [mode, setMode] = useState('client');
   const [activeVehicleId, setActiveVehicleId] = useState('');
@@ -163,6 +170,74 @@ export default function App() {
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3200);
+  };
+
+  // Renueva el token de Supabase automáticamente usando el refresh_token
+  const renewAuthToken = async () => {
+    const rt = refreshToken || (() => {
+      try {
+        return localStorage.getItem('tm_supabase_refresh_token');
+      } catch {
+        return null;
+      }
+    })();
+    if (!rt) return null;
+
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: supabaseHeaders(),
+        body: JSON.stringify({ refresh_token: rt })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data.access_token) return null;
+
+      setAuthToken(data.access_token);
+      if (data.refresh_token) setRefreshToken(data.refresh_token);
+      setIsAdminLoggedIn(true);
+      try {
+        localStorage.setItem('tm_supabase_token', data.access_token);
+        if (data.refresh_token) {
+          localStorage.setItem('tm_supabase_refresh_token', data.refresh_token);
+        }
+      } catch {
+        // ignorar errores de localStorage
+      }
+      return data.access_token;
+    } catch {
+      return null;
+    }
+  };
+
+  // Fetch autenticado con auto-renovación si el token expiró (401)
+  const fetchWithAuth = async (url, options = {}) => {
+    const currentToken = authToken || (() => {
+      try {
+        return localStorage.getItem('tm_supabase_token');
+      } catch {
+        return null;
+      }
+    })();
+
+    const headers = {
+      ...supabaseHeaders(currentToken),
+      ...(options.headers || {})
+    };
+
+    let res = await fetch(url, { ...options, headers });
+
+    if (res.status === 401) {
+      const newToken = await renewAuthToken();
+      if (newToken) {
+        const retryHeaders = {
+          ...supabaseHeaders(newToken),
+          ...(options.headers || {})
+        };
+        res = await fetch(url, { ...options, headers: retryHeaders });
+      }
+    }
+    return res;
   };
 
   const fetchVehiclesFromSupabase = async () => {
@@ -388,9 +463,13 @@ export default function App() {
         return;
       }
       setAuthToken(data.access_token);
+      setRefreshToken(data.refresh_token || null);
       setIsAdminLoggedIn(true);
       try {
         localStorage.setItem('tm_supabase_token', data.access_token);
+        if (data.refresh_token) {
+          localStorage.setItem('tm_supabase_refresh_token', data.refresh_token);
+        }
       } catch {
         // ignore
       }
@@ -405,14 +484,87 @@ export default function App() {
 
   const handleLogout = () => {
     setAuthToken(null);
+    setRefreshToken(null);
     setIsAdminLoggedIn(false);
     try {
       localStorage.removeItem('tm_supabase_token');
+      localStorage.removeItem('tm_supabase_refresh_token');
     } catch {
       // ignore
     }
     setMode('client');
     showToast('Sesión cerrada');
+  };
+
+  const refreshSupabaseSession = async () => {
+    const currentRefresh =
+      refreshToken || (() => {
+        try {
+          return localStorage.getItem('tm_supabase_refresh_token');
+        } catch {
+          return null;
+        }
+      })();
+    if (!currentRefresh) return null;
+
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: supabaseHeaders(),
+        body: JSON.stringify({ refresh_token: currentRefresh })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data.access_token) return null;
+
+      setAuthToken(data.access_token);
+      if (data.refresh_token) {
+        setRefreshToken(data.refresh_token);
+      }
+      try {
+        localStorage.setItem('tm_supabase_token', data.access_token);
+        if (data.refresh_token) {
+          localStorage.setItem('tm_supabase_refresh_token', data.refresh_token);
+        }
+      } catch {
+        // ignore
+      }
+      return data.access_token;
+    } catch {
+      return null;
+    }
+  };
+
+  const authenticatedFetch = async (url, options = {}) => {
+    const currentToken =
+      authToken || (() => {
+        try {
+          return localStorage.getItem('tm_supabase_token');
+        } catch {
+          return null;
+        }
+      })();
+
+    const buildOptions = (token) => ({
+      ...options,
+      headers: {
+        ...supabaseHeaders(token),
+        ...(options.headers || {})
+      }
+    });
+
+    let res = await fetch(url, buildOptions(currentToken));
+    if (res.status === 401) {
+      const newToken = await refreshSupabaseSession();
+      if (newToken) {
+        res = await fetch(url, buildOptions(newToken));
+      } else {
+        handleLogout();
+        setMode('admin-login');
+        showToast('Tu sesión venció. Volvé a iniciar sesión.');
+      }
+    }
+    return res;
   };
 
   const handleAddVehicle = async (e) => {
@@ -428,15 +580,20 @@ export default function App() {
     };
 
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/vehicles`, {
+      const res = await authenticatedFetch(`${SUPABASE_URL}/rest/v1/vehicles`, {
         method: 'POST',
         headers: {
-          ...supabaseHeaders(authToken),
           Prefer: 'return=representation'
         },
         body: JSON.stringify(payload)
       });
       if (!res.ok) {
+        if (res.status === 401) {
+          showToast('Tu sesión venció. Volvé a iniciar sesión en Panel Admin.');
+          handleLogout();
+          setMode('admin-login');
+          return;
+        }
         const errText = await res.text();
         showToast(`Error de Supabase (${res.status}): ${errText}`);
         return;
@@ -507,11 +664,10 @@ export default function App() {
 
     try {
       if (editingLogId) {
-        const res = await fetch(
+        const res = await authenticatedFetch(
           `${SUPABASE_URL}/rest/v1/maintenance_logs?id=eq.${editingLogId}`,
           {
             method: 'PATCH',
-            headers: supabaseHeaders(authToken),
             body: JSON.stringify({
               fecha: logForm.fecha,
               kilometraje: kmNum,
@@ -521,6 +677,12 @@ export default function App() {
           }
         );
         if (!res.ok) {
+          if (res.status === 401) {
+            showToast('Tu sesión venció. Volvé a iniciar sesión en Panel Admin.');
+            handleLogout();
+            setMode('admin-login');
+            return;
+          }
           const errText = await res.text();
           showToast(`Error al actualizar servicio (${res.status}): ${errText}`);
           return;
@@ -553,10 +715,9 @@ export default function App() {
         );
         showToast('Mantenimiento actualizado');
       } else {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/maintenance_logs`, {
+        const res = await authenticatedFetch(`${SUPABASE_URL}/rest/v1/maintenance_logs`, {
           method: 'POST',
           headers: {
-            ...supabaseHeaders(authToken),
             Prefer: 'return=representation'
           },
           body: JSON.stringify({
@@ -588,6 +749,7 @@ export default function App() {
             v.id !== activeVehicle.id
               ? v
               : {
+                  ...v,
                   logs: [newLog, ...v.logs].sort((a, b) => {
                     if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
                     return (Number(b.kilometraje) || 0) - (Number(a.kilometraje) || 0);
@@ -620,11 +782,10 @@ export default function App() {
     if (!confirmDelete) return;
     try {
       if (confirmDelete.type === 'vehicle') {
-        const res = await fetch(
+        const res = await authenticatedFetch(
           `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${confirmDelete.id}`,
           {
-            method: 'DELETE',
-            headers: supabaseHeaders(authToken)
+            method: 'DELETE'
           }
         );
         if (!res.ok) throw new Error('Error al eliminar vehículo');
@@ -636,11 +797,10 @@ export default function App() {
         }
         showToast('Vehículo eliminado');
       } else if (confirmDelete.type === 'log' && activeVehicle) {
-        const res = await fetch(
+        const res = await authenticatedFetch(
           `${SUPABASE_URL}/rest/v1/maintenance_logs?id=eq.${confirmDelete.id}`,
           {
-            method: 'DELETE',
-            headers: supabaseHeaders(authToken)
+            method: 'DELETE'
           }
         );
         if (!res.ok) throw new Error('Error al eliminar registro');
