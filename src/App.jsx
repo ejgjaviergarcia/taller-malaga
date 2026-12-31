@@ -200,7 +200,15 @@ export default function App() {
       setVehicles(combined);
 
       const params = new URLSearchParams(window.location.search);
-      const vParam = params.get('v');
+      let vParam = params.get('v');
+      if (!vParam && document.referrer) {
+        try {
+          const refUrl = new URL(document.referrer);
+          vParam = refUrl.searchParams.get('v');
+        } catch {
+          // ignorar referrer inválido
+        }
+      }
       if (vParam) {
         const found = combined.find((v) => v.id.toLowerCase() === vParam.toLowerCase());
         if (found) {
@@ -351,7 +359,7 @@ export default function App() {
   }, [vehicles, searchQuery]);
 
   const getVehicleUrl = (vehicleId) => {
-    return `https://sites.google.com/view/taller-malaga-tucum-/full-page-embed?v=${encodeURIComponent(vehicleId)}`;
+    return `https://taller-malaga.vercel.app/?v=${encodeURIComponent(vehicleId)}`;
   };
 
   const getQrImageUrl = (vehicleId, size = 320) => {
