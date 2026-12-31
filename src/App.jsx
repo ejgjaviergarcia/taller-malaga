@@ -221,11 +221,7 @@ export default function App() {
           return;
         }
       }
-      if (isAdminLoggedIn && combined.length > 0 && !combined.some((v) => v.id === activeVehicleId)) {
-        setActiveVehicleId(combined[0].id);
-      } else if (!isAdminLoggedIn) {
-        setActiveVehicleId('');
-      }
+      setActiveVehicleId('');
     } catch {
       showToast('No se pudieron cargar los datos de Supabase.');
     } finally {
